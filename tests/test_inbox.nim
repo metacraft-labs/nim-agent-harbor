@@ -207,3 +207,41 @@ suite "following the inbox stream":
       "{\"status\":404,\"detail\":\"API route not found\"}", status = 404))
     expect HarborError:
       client.followInbox(proc(frame: SseFrame): bool = true)
+
+suite "the inbox's requests, for a caller with its own transport":
+  # A host on JavaScript (Node's `fetch`) builds the same requests the client
+  # sends and reads their answers the same way.
+  test "each request is the one the client sends":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(proc(req: HttpRequest): HttpResponse =
+      if req.url.contains("/cursors/"): ok(nextBody)
+      elif req.url.contains("/events"): ok(eventsFeed)
+      else: ok(cursorInboxBody)), apiKeyAuth("k"))
+    let query = InboxQuery(cursor: "default", projectId: "p")
+    discard client.getInbox(query)
+    let move = cursorMove(icNext, expectedVersion = 3, landedOn = firstItem)
+    discard client.moveInboxCursor(DefaultInboxCursor, move)
+    client.followInbox(proc(frame: SseFrame): bool = false, query,
+                       lastEventId = "e:2")
+    for (built, sent) in [(client.inboxRequest(query), recorder.requests[0]),
+                          (client.moveInboxCursorRequest(DefaultInboxCursor, move),
+                           recorder.requests[1]),
+                          (client.inboxEventsRequest(query, "e:2"), recorder.requests[2])]:
+      check built.httpMethod == sent.httpMethod
+      check built.url == sent.url
+      check built.body == sent.body
+      check built.headers == sent.headers
+
+  test "the readers read what the client reads, and refuse what it refuses":
+    check inboxOf(ok(cursorInboxBody))["items"].len > 0
+    expect HarborError: discard inboxOf(HttpResponse(status: 401, body: "no"))
+    expect HarborError: discard inboxOf(ok("{\"no\":\"items\"}"))
+    check cursorAnswerOf(ok(nextBody), icNext)["item"]["id"].getStr() == firstItem
+    check cursorAnswerOf(ok(emptyMoveBody), icPrev)["item"].kind == JNull
+    expect HarborError: discard cursorAnswerOf(HttpResponse(status: 404, body: noRouteBody), icNext)
+    expect HarborError: discard cursorAnswerOf(ok("{}"), icNext)
+
+  test "a cursor name the API refuses is refused by the builders too":
+    let client = newHarborClient(base, Recorder().serving(emptyBody))
+    expect HarborError: discard client.inboxRequest(InboxQuery(cursor: "no spaces"))
+    expect HarborError: discard client.moveInboxCursorRequest("no spaces", cursorMove(icNext))

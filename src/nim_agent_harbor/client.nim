@@ -509,15 +509,18 @@ proc checkCursorName(name: string) =
     raise newException(HarborError, "Harbor inbox cursor name is invalid: '" &
       name & "' (expected [a-z0-9-]{1,64})")
 
-proc getInbox*(client: HarborClient; query = InboxQuery()): JsonNode =
-  ## `GET /api/v1/inbox`: every item waiting for the operator, in the
-  ## server's order, and with `query.cursor` that cursor's position and
-  ## `ahead`. A refusal or a body that is not an object with an `items` list
-  ## raises `HarborError`, so a failed read never reads as an empty inbox.
+proc inboxRequest*(client: HarborClient; query = InboxQuery()): HttpRequest =
+  ## The request `getInbox` sends, for a caller that carries it with a
+  ## transport of its own (a JavaScript host's `fetch`); read the answer with
+  ## `inboxOf`. Raises `HarborError` for a cursor name the API refuses.
   if query.cursor.len > 0: checkCursorName(query.cursor)
-  let response = client.transport.request(newRequest(hmGet,
-    client.baseUrl & inboxPath(query), "",
-    @[header("Accept", "application/json")] & client.auth.authHeaders()))
+  newRequest(hmGet, client.baseUrl & inboxPath(query), "",
+    @[header("Accept", "application/json")] & client.auth.authHeaders())
+
+proc inboxOf*(response: HttpResponse): JsonNode =
+  ## The inbox an answer to `inboxRequest` carries. A refusal or a body that
+  ## is not an object with an `items` list raises `HarborError`, so a failed
+  ## read never reads as an empty inbox.
   if response.status < 200 or response.status >= 300:
     raise newException(HarborError, "Harbor inbox read failed (HTTP " &
       $response.status & "): " & response.body)
@@ -527,6 +530,40 @@ proc getInbox*(client: HarborClient; query = InboxQuery()): JsonNode =
     raise newException(HarborError, "Harbor inbox has no items list: " &
       response.body)
 
+proc getInbox*(client: HarborClient; query = InboxQuery()): JsonNode =
+  ## `GET /api/v1/inbox`: every item waiting for the operator, in the
+  ## server's order, and with `query.cursor` that cursor's position and
+  ## `ahead`. A refusal or a body that is not an object with an `items` list
+  ## raises `HarborError`, so a failed read never reads as an empty inbox.
+  inboxOf(client.transport.request(client.inboxRequest(query)))
+
+proc moveInboxCursorRequest*(client: HarborClient; name: string;
+    move: InboxCursorMove; query = InboxQuery()): HttpRequest =
+  ## The request `moveInboxCursor` sends, for a caller that carries it with a
+  ## transport of its own; read the answer with `cursorAnswerOf`. Raises
+  ## `HarborError` for a cursor name the API refuses.
+  checkCursorName(name)
+  newRequest(hmPost, client.baseUrl & cursorMovePath(name, move.direction, query),
+    cursorMoveBody(move),
+    @[header("Accept", "application/json"),
+      header("Content-Type", "application/json; charset=utf-8")] &
+      client.auth.authHeaders())
+
+proc cursorAnswerOf*(response: HttpResponse;
+                     direction: InboxCursorDirection): JsonNode =
+  ## The answer to a `moveInboxCursorRequest` in `direction` (`item`, the
+  ## item landed on or null; `visitedDepth`; `cursorVersion`; `ahead`). A
+  ## refusal, a 404 from a server without cursors among them, or an answer
+  ## without `item` raises `HarborError`: a failed move never reads as
+  ## "nothing to move to".
+  if response.status < 200 or response.status >= 300:
+    raise newException(HarborError, "Harbor inbox cursor " & $direction &
+      " failed (HTTP " & $response.status & "): " & response.body)
+  result = parseBodyOrRaise(response.body, "Harbor inbox cursor answer")
+  if result.kind != JObject or not result.hasKey("item"):
+    raise newException(HarborError, "Harbor inbox cursor answer has no item: " &
+      response.body)
+
 proc moveInboxCursor*(client: HarborClient; name: string;
     move: InboxCursorMove; query = InboxQuery()): JsonNode =
   ## `POST /api/v1/inbox/cursors/{name}/next` or `…/prev`. Returns the answer
@@ -534,20 +571,19 @@ proc moveInboxCursor*(client: HarborClient; name: string;
   ## `ahead`). A refusal, a 404 from a server without cursors among them, or
   ## an answer without `item` raises `HarborError`: a failed move never
   ## reads as "nothing to move to".
-  checkCursorName(name)
-  let response = client.transport.request(newRequest(hmPost,
-    client.baseUrl & cursorMovePath(name, move.direction, query),
-    cursorMoveBody(move),
-    @[header("Accept", "application/json"),
-      header("Content-Type", "application/json; charset=utf-8")] &
-      client.auth.authHeaders()))
-  if response.status < 200 or response.status >= 300:
-    raise newException(HarborError, "Harbor inbox cursor " & $move.direction &
-      " failed (HTTP " & $response.status & "): " & response.body)
-  result = parseBodyOrRaise(response.body, "Harbor inbox cursor answer")
-  if result.kind != JObject or not result.hasKey("item"):
-    raise newException(HarborError, "Harbor inbox cursor answer has no item: " &
-      response.body)
+  cursorAnswerOf(client.transport.request(
+    client.moveInboxCursorRequest(name, move, query)), move.direction)
+
+proc inboxEventsRequest*(client: HarborClient; query = InboxQuery();
+                         lastEventId = ""): HttpRequest =
+  ## The request `followInbox` sends (`GET /api/v1/inbox/events`, with
+  ## `Last-Event-ID` on a reconnection), for a caller that reads the stream
+  ## with a transport of its own; read its body line by line with
+  ## `SseReader`.
+  var headers = @[header("Accept", "text/event-stream")]
+  if lastEventId.len > 0: headers.add header("Last-Event-ID", lastEventId)
+  newRequest(hmGet, client.baseUrl & inboxEventsPath(query), "",
+    headers & client.auth.authHeaders())
 
 proc followInbox*(client: HarborClient; onFrame: HarborFrameCallback;
     query = InboxQuery(); lastEventId = "") =
@@ -558,10 +594,7 @@ proc followInbox*(client: HarborClient; onFrame: HarborFrameCallback;
   ## `id` is `<epoch>:<seq>`. `lastEventId`, sent as `Last-Event-ID`, only
   ## tells the server this is a reconnection: the stream keeps no history,
   ## so it starts over with a `resync` either way.
-  var headers = @[header("Accept", "text/event-stream")]
-  if lastEventId.len > 0: headers.add header("Last-Event-ID", lastEventId)
-  let request = newRequest(hmGet, client.baseUrl & inboxEventsPath(query), "",
-    headers & client.auth.authHeaders())
+  let request = client.inboxEventsRequest(query, lastEventId)
   if client.frameStreamTransport != nil:
     client.frameStreamTransport(request, onFrame)
     return
