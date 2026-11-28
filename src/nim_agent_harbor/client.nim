@@ -40,6 +40,19 @@ proc queryJoin(parts: seq[string]): string =
   if parts.len == 0: ""
   else: "?" & parts.join("&")
 
+proc parseBodyOrRaise(body, what: string): JsonNode =
+  ## The body as JSON, or `HarborError` naming `what`. On the JS backend
+  ## `parseJson` throws the engine's own `SyntaxError`, which no Nim
+  ## exception type catches, so the bare `except` is what keeps a body that
+  ## is not JSON from escaping as a foreign exception there.
+  try:
+    result = parseJson(body)
+  except JsonParsingError as error:
+    raise newException(HarborError, what & " is not JSON: " & error.msg)
+  except:
+    raise newException(HarborError, what & " is not JSON")
+
+
 proc addParam(parts: var seq[string]; name, value: string) =
   if value.len > 0:
     parts.add name & "=" & value
@@ -82,27 +95,36 @@ type
     status*: string
     raw*: JsonNode
 
-proc fetchTaskReport*(client: HarborClient; sessionId: string): HarborTaskReport =
-  ## Pull the canonical session snapshot, preserving its JSON in ``raw``.
-  ## A session snapshot does not enumerate sibling sessions or identify its
-  ## orchestration task. Non-2xx responses raise ``HarborError`` so a failed
+proc sessionReportRequest*(client: HarborClient; sessionId: string): HttpRequest =
+  ## The request `fetchTaskReport` sends, for a caller that carries it with a
+  ## transport of its own (a JavaScript host's `fetch`); read the answer
+  ## with `taskReportOf`.
+  newRequest(hmGet, client.baseUrl & "/api/v1/sessions/" & sessionId, "",
+    @[header("Accept", "application/json")] & client.auth.authHeaders())
+
+proc taskReportOf*(sessionId: string; response: HttpResponse): HarborTaskReport =
+  ## The report an answer to `sessionReportRequest` for `sessionId` carries.
+  ## A refusal or an unreadable body raises `HarborError`, so a failed
   ## refresh cannot replace the caller's last known state with empty values.
   result.sessionIds = @[sessionId]
-  let response = client.transport.request(newRequest(
-    hmGet,
-    client.baseUrl & "/api/v1/sessions/" & sessionId,
-    "",
-    @[header("Accept", "application/json")] & client.auth.authHeaders()))
   if response.status < 200 or response.status >= 300:
     raise newException(HarborError,
       "Harbor session refresh failed (HTTP " & $response.status & "): " & response.body)
-  let parsed = parseJson(response.body)
+  let parsed = parseBodyOrRaise(response.body, "Harbor session report")
   result.raw = parsed
   result.workspacePath = parsed{"workspace", "mountPath"}.getStr("")
   # The server stores the requested working-copy mode as snapshotProvider,
   # and exposes that same value as working_copy_mode on /sessions/{id}/info.
   result.workingCopyMode = parsed{"workspace", "snapshotProvider"}.getStr("")
   result.status = parsed{"status"}.getStr("")
+
+proc fetchTaskReport*(client: HarborClient; sessionId: string): HarborTaskReport =
+  ## Pull the canonical session snapshot, preserving its JSON in ``raw``.
+  ## A session snapshot does not enumerate sibling sessions or identify its
+  ## orchestration task. Non-2xx responses raise ``HarborError`` so a failed
+  ## refresh cannot replace the caller's last known state with empty values.
+  taskReportOf(sessionId,
+    client.transport.request(client.sessionReportRequest(sessionId)))
 
 proc createTask*(client: HarborClient; req: CreateTaskRequest): CreateTaskResponse =
   let response = client.transport.request(newRequest(
@@ -180,6 +202,28 @@ proc readEventHistory*(client: HarborClient; sessionId: string;
     raise newException(HarborError, response.body)
   eventHistoryFromJson(parseJson(response.body))
 
+proc eventHistoryRequest*(client: HarborClient; sessionId: string;
+    limit = 0; before = 0'i64): HttpRequest =
+  ## The request `readEventHistoryJson` sends, for a caller that carries it
+  ## with a transport of its own; read the answer with `eventHistoryJsonOf`.
+  newRequest(hmGet, client.baseUrl & historyPath(sessionId,
+      EventHistoryQuery(limit: limit, before: before)), "",
+    @[header("Accept", "application/json")] & client.auth.authHeaders())
+
+proc eventHistoryJsonOf*(response: HttpResponse): JsonNode =
+  ## The events page an answer to `eventHistoryRequest` carries, as the
+  ## server's JSON. A refusal says its HTTP status (`(HTTP 404)` for a
+  ## session the server does not know); a refusal or a body that is not an
+  ## events page raises `HarborError`.
+  if response.status < 200 or response.status >= 300:
+    raise newException(HarborError, "Harbor session event history failed (HTTP " &
+      $response.status & "): " & response.body)
+  result = parseBodyOrRaise(response.body, "Harbor session event history")
+  if result.kind != JObject or result{"events"}.isNil or
+      result{"events"}.kind != JArray:
+    raise newException(HarborError,
+      "Harbor session event history is not an events page: " & response.body)
+
 proc readEventHistoryJson*(client: HarborClient; sessionId: string;
     limit = 0; before = 0'i64): JsonNode =
   ## `GET /api/v1/sessions/{id}/events/history` as the server's JSON: the
@@ -192,20 +236,8 @@ proc readEventHistoryJson*(client: HarborClient; sessionId: string;
   ## event is the one the session's stream (`followSessionEvents`) sends
   ## without an id, so the event at position p, oldest first, is the stream's
   ## frame of id p - 1 (measured against a running server, 2026-11-27).
-  let response = client.transport.request(newRequest(
-    hmGet,
-    client.baseUrl & historyPath(sessionId,
-      EventHistoryQuery(limit: limit, before: before)),
-    "",
-    @[header("Accept", "application/json")] & client.auth.authHeaders()))
-  if response.status < 200 or response.status >= 300:
-    raise newException(HarborError, "Harbor session event history failed (HTTP " &
-      $response.status & "): " & response.body)
-  result = parseJson(response.body)
-  if result.kind != JObject or result{"events"}.isNil or
-      result{"events"}.kind != JArray:
-    raise newException(HarborError,
-      "Harbor session event history is not an events page: " & response.body)
+  eventHistoryJsonOf(client.transport.request(
+    client.eventHistoryRequest(sessionId, limit, before)))
 
 proc parseSseEvents*(sseText: string): seq[HarborEvent] =
   var events: seq[HarborEvent] = @[]
@@ -314,18 +346,6 @@ proc sessionsPath(query: SessionListQuery): string =
   if query.perPage > 0: parts.add "perPage=" & $query.perPage
   "/api/v1/sessions" & queryJoin(parts)
 
-proc parseBodyOrRaise(body, what: string): JsonNode =
-  ## The body as JSON, or `HarborError` naming `what`. On the JS backend
-  ## `parseJson` throws the engine's own `SyntaxError`, which no Nim
-  ## exception type catches, so the bare `except` is what keeps a body that
-  ## is not JSON from escaping as a foreign exception there.
-  try:
-    result = parseJson(body)
-  except JsonParsingError as error:
-    raise newException(HarborError, what & " is not JSON: " & error.msg)
-  except:
-    raise newException(HarborError, what & " is not JSON")
-
 proc listSessionsRequest*(client: HarborClient;
     query = SessionListQuery()): HttpRequest =
   ## The request `listSessions` sends, for a caller that carries it with a
@@ -400,6 +420,16 @@ proc followSessionLifecycle*(client: HarborClient; onFrame: HarborFrameCallback;
   for frame in parseSseFrames(response.body):
     if not onFrame(frame): return
 
+proc sessionEventsRequest*(client: HarborClient; sessionId: string;
+    after = ""): HttpRequest =
+  ## The request `followSessionEvents` opens, for a caller that follows the
+  ## stream with a transport of its own (a JavaScript host's streaming
+  ## `fetch`) and reads its frames with an `SseReader`.
+  var headers = @[header("Accept", "text/event-stream")] & client.auth.authHeaders()
+  if after.len > 0: headers.add header("Last-Event-ID", after)
+  newRequest(hmGet,
+    client.baseUrl & "/api/v1/sessions/" & sessionId & "/events", "", headers)
+
 proc followSessionEvents*(client: HarborClient; sessionId: string;
     onFrame: HarborFrameCallback; after = "") =
   ## Follows `GET /api/v1/sessions/{id}/events`, handing each frame (event
@@ -412,10 +442,7 @@ proc followSessionEvents*(client: HarborClient; sessionId: string;
   ## from the start, the resent event `after` on a resume (measured against a
   ## running server, 2026-11-27). Unlike `streamSessionEvents`, the frames
   ## are not parsed into typed events.
-  var headers = @[header("Accept", "text/event-stream")] & client.auth.authHeaders()
-  if after.len > 0: headers.add header("Last-Event-ID", after)
-  let request = newRequest(hmGet,
-    client.baseUrl & "/api/v1/sessions/" & sessionId & "/events", "", headers)
+  let request = client.sessionEventsRequest(sessionId, after)
   if client.frameStreamTransport != nil:
     client.frameStreamTransport(request, onFrame)
     return
