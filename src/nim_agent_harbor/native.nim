@@ -1,7 +1,7 @@
 ## Native HTTP and incremental SSE transports. Each operation owns its HTTP
 ## client so prompt delivery and cancellation can run on separate threads.
 import std/[httpclient, httpcore, asyncdispatch, asyncnet, asyncstreams, json, strutils]
-import std/os
+import std/[os, times]
 when defined(windows):
   import std/winlean
 else:
@@ -56,12 +56,20 @@ when defined(windows):
 else:
   proc isLocalCancel(error: ref OSError): bool = false
 
-proc nativeHarborFrameStream*(timeoutMs = 1_800_000): HarborFrameStreamTransport =
+proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
+                              untilEpochMs = 0'i64): HarborFrameStreamTransport =
   ## An event stream over its own HTTP connection, read incrementally: each
   ## frame goes to `onFrame` as soon as its blank line arrives. `timeoutMs`
   ## bounds the wait for the headers and for every later read, so a stream
   ## that stalls raises `HarborError`, as do a refusal and a stream the
   ## server closes; returning false from `onFrame` stops it cleanly.
+  ##
+  ## `untilEpochMs`, when not 0, is a moment (milliseconds since the Unix
+  ## epoch) at which the stream stops cleanly, as if `onFrame` had returned
+  ## false: whatever the server sends meanwhile, comments included (which
+  ## complete no frame, so no `onFrame` could stop it), and however silent
+  ## it stays. A caller keeps a stream open for a while only with it, such as
+  ## a client settling an ended session's last events.
   result = proc(req: nim_everywhere.HttpRequest; onFrame: HarborFrameCallback) =
     proc consume() {.async.} =
       let http = newAsyncHttpClient()
@@ -170,9 +178,18 @@ proc nativeHarborFrameStream*(timeoutMs = 1_800_000): HarborFrameStreamTransport
           raise newException(HarborError, "Harbor event stream refused (HTTP " &
             $int(resp.code) & "): " & (await resp.body))
         while true:
+          # The wait for this read: the read timeout, cut short by the
+          # moment the stream stops at, if any.
+          var wait = timeoutMs
+          if untilEpochMs > 0:
+            let left = untilEpochMs - int64(epochTime() * 1000)
+            if left <= 0: return
+            wait = int(min(int64(timeoutMs), left))
           let next = resp.bodyStream.read()
           pendingRead = next
-          if not (await asyncdispatch.withTimeout(next, timeoutMs)):
+          if not (await asyncdispatch.withTimeout(next, wait)):
+            if untilEpochMs > 0 and int64(epochTime() * 1000) >= untilEpochMs:
+              return
             raise newException(HarborError, "Harbor event stream timed out")
           let (available, chunk) = await next
           pendingRead = nil

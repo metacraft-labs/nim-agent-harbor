@@ -118,6 +118,8 @@ const portableTestSpecs: seq[AgentHarborTestSpec] = @[
     binary: "build/test-bin/test_native_stream_lifecycle"),
   AgentHarborTestSpec(source: "tests/test_native_deadlines.nim",
     binary: "build/test-bin/test_native_deadlines"),
+  AgentHarborTestSpec(source: "tests/test_native_stream_until.nim",
+    binary: "build/test-bin/test_native_stream_until"),
   AgentHarborTestSpec(source: "tests/test_agent_harbor.nim",
     binary: "build/test-bin/test_agent_harbor"),
   AgentHarborTestSpec(source: "tests/test_session_fleet.nim",
