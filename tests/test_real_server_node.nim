@@ -15,7 +15,7 @@ when not defined(js):
   {.error: "test_real_server_node is the JavaScript (Node) harness's test".}
 
 import std/[asyncjs, strutils]
-import nim_agent_harbor/testing/real_server_node
+import nim_agent_harbor/testing/[real_server_node, server_launch]
 
 proc exitProcess(code: int) {.importjs: "process.exit(#)".}
 proc fetchStatusWith(url, auth: cstring): Future[int] {.importjs: """
@@ -40,6 +40,10 @@ proc run() {.async.} =
   if binary.len == 0: return
   let server = await startServerNode(binary, apiKey = "node-harness-key")
   ck server.baseUrl.startsWith("http://127.0.0.1:"), "it listens on loopback"
+  # `/healthz` answers while the daemon is still starting; a session created
+  # then is later marked interrupted (`test_real_server_ready`).
+  ck dirExists(cstring serverReadyFile(server.root)),
+    "it is reported up once its daemon has finished starting"
   ck (await fetchStatusWith(cstring(server.baseUrl & "/healthz"), "")) == 200,
     "it answers /healthz"
   ck (await fetchStatusWith(cstring(server.baseUrl & "/api/v1/sessions"),

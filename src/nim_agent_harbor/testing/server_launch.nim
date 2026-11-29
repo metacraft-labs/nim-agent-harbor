@@ -42,6 +42,14 @@ proc serverArgs*(root: string): seq[string] =
     "--task-manager-sock", root & "/tm.sock",
     "--acp-agent-cmd", "true"]
 
+proc serverReadyFile*(root: string): string =
+  ## The file whose existence says the server's daemon has finished starting:
+  ## its PID file, which `ah server start` publishes when its startup is
+  ## complete ("daemon startup complete; PID file published"), after its REST
+  ## listener already answers `/healthz`. Under `root`'s isolated state
+  ## directory (`serverEnv`).
+  root & "/xdg_state_home/agent-harbor/server.pid"
+
 proc serverBaseUrl*(port: int): string =
   "http://" & ServerHost & ":" & $port
 

@@ -104,8 +104,13 @@ proc stopNode*(server: NodeServer): Future[void] {.async.} =
   if server.root.len > 0:
     removeTree(cstring server.root)
 
+proc nodeFileExists(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
+
 proc startServerNode*(binary: string; apiKey = ""; port = 0): Future[NodeServer] {.async.} =
-  ## Starts the server and waits for `/healthz`. A non-empty `apiKey` turns
+  ## Starts the server and waits until it is up: `/healthz` answers and its
+  ## daemon has finished starting (`serverReadyFile`; `/healthz` answers
+  ## first, and a session created before the daemon's recorder listens is
+  ## later marked interrupted). A non-empty `apiKey` turns
   ## REST authentication on. `port` 0 picks a free one. A server that fails
   ## to start or come up within 60 s is stopped, its directory removed, and
   ## the failure raised.
@@ -129,10 +134,12 @@ proc startServerNode*(binary: string; apiKey = ""; port = 0): Future[NodeServer]
       failure = "ah server exited with " & $server.child.childExitCode &
         " before answering /healthz"
       break
-    if await healthy(cstring(server.baseUrl & "/healthz")):
+    if nodeFileExists(cstring serverReadyFile(server.root)) and
+        await healthy(cstring(server.baseUrl & "/healthz")):
       return server
     if nowMs() > deadline:
-      failure = "ah server did not answer /healthz within 60s"
+      failure = "ah server did not answer /healthz and finish starting its " &
+        "daemon within 60s"
       break
     await sleepMs(250)
   await stopNode(server)

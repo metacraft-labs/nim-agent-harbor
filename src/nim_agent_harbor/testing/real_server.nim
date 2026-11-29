@@ -65,7 +65,10 @@ proc freePort*(): Port =
 proc stop*(server: RealServer)
 
 proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
-  ## Starts the server and waits for `/healthz`. A non-empty `apiKey` turns
+  ## Starts the server and waits until it is up: `/healthz` answers and its
+  ## daemon has finished starting (`serverReadyFile`; `/healthz` answers
+  ## first, and a session created before the daemon's recorder listens is
+  ## later marked interrupted). A non-empty `apiKey` turns
   ## REST authentication on (`AH_API_KEY`). `port` 0 picks a free one; a
   ## test that must know the address before the server exists (a client
   ## started first, or a server restarted at the same address) passes one.
@@ -95,12 +98,14 @@ proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
         raise newException(IOError, "ah server exited with " &
           $result.process.peekExitCode & " before answering /healthz")
       try:
-        if transport.request(newRequest(hmGet, result.baseUrl & "/healthz")).status == 200:
+        if fileExists(serverReadyFile(root)) and
+            transport.request(newRequest(hmGet, result.baseUrl & "/healthz")).status == 200:
           return
       except CatchableError:
         discard
       if getMonoTime() > deadline:
-        raise newException(IOError, "ah server did not answer /healthz within 60s")
+        raise newException(IOError, "ah server did not answer /healthz and " &
+          "finish starting its daemon within 60s")
       sleep(250)
   except CatchableError:
     result.stop()

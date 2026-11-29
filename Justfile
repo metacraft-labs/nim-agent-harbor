@@ -18,6 +18,7 @@ build-native:
     nim c {{paths}} tests/test_session_requests.nim
     nim c --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c --threads:on {{paths}} tests/test_native_stream_until.nim
+    nim c --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 build-js:
@@ -43,6 +44,7 @@ test-native:
     nim c -r {{paths}} tests/test_session_requests.nim
     nim c -r --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
+    nim c -r --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c -r {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 test-js:
@@ -71,6 +73,7 @@ lint-nim:
     nim check {{paths}} tests/test_session_requests.nim
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
+    nim check --threads:on {{paths}} tests/test_real_server_ready.nim
     nim check {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 lint-nix:
