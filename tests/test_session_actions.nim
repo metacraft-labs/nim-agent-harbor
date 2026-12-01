@@ -124,6 +124,22 @@ suite "session action requests":
       check request.url == base & "/api/v1/sessions/s1/" & verb
       check request.bodyOf == newJObject()
 
+  test "a task's feedback request is answered on the task's route":
+    let c = client()
+    let r = c.answerTaskFeedbackRequest("t1", "42", optionsAnswer(@["a"]))
+    check r.httpMethod == hmPost
+    check r.url == base & "/api/v1/tasks/t1/feedback/42/respond"
+    check r.bodyOf == %*{"response": {"selectedOptions": ["a"]}}
+    check c.answerTaskFeedbackRequest("t1", "42", confirmAnswer(false)).bodyOf ==
+      %*{"response": {"confirmed": false}}
+
+  test "the viewing heartbeat is a PUT without a body":
+    let r = client().markViewingRequest("s1")
+    check r.httpMethod == hmPut
+    check r.url == base & "/api/v1/sessions/s1/viewing"
+    check r.body == ""
+    check r.headerOf("Authorization") == "ApiKey k"
+
   test "a session id is one path segment":
     check client().stopSessionRequest("a/b").url ==
       base & "/api/v1/sessions/a%2Fb/stop"

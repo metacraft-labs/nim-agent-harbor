@@ -1,6 +1,7 @@
 ## The writes that drive one Agent Harbor session: a follow-up prompt, an
-## answer to a question or permission gate the session is held on, a sudo or
-## domain approval decision, stop, pause and resume.
+## answer to a question or permission gate the session is held on (or to a
+## task's feedback request), a sudo or domain approval decision, stop, pause
+## and resume, and the viewing heartbeat.
 ##
 ## Each write has three forms, as the inbox cursor calls do:
 ##
@@ -232,6 +233,22 @@ proc answerQuestion*(client: HarborClient; sessionId, requestId: string;
   actionOutcomeOf(client.transport.request(
     client.answerQuestionRequest(sessionId, requestId, answer, comment)), "answer")
 
+proc answerTaskFeedbackRequest*(client: HarborClient; taskId, feedbackId: string;
+                                answer: QuestionAnswer; comment = ""): HttpRequest =
+  ## `POST /api/v1/tasks/{id}/feedback/{fid}/respond`: the answer to one of a
+  ## task's feedback requests, in the task route's payload
+  ## (`selectedOptions`, `confirmed`).
+  var body = %*{"response": answerPayload(answer, feedbackRequest = true)}
+  if comment.len > 0:
+    body["comment"] = %comment
+  client.jsonPost(client.baseUrl & "/api/v1/tasks/" & segment(taskId) &
+    "/feedback/" & segment(feedbackId) & "/respond", body)
+
+proc answerTaskFeedback*(client: HarborClient; taskId, feedbackId: string;
+                         answer: QuestionAnswer; comment = ""): JsonNode {.discardable.} =
+  actionOutcomeOf(client.transport.request(client.answerTaskFeedbackRequest(
+    taskId, feedbackId, answer, comment)), "feedback answer")
+
 # ---------------------------------------------------------------------------
 # Sudo and domain approvals
 # ---------------------------------------------------------------------------
@@ -302,3 +319,17 @@ proc stopSession*(client: HarborClient; sessionId: string): JsonNode {.discardab
   ## raises `HarborActionRefused`, a `HarborError`, as it always raised one.
   actionOutcomeOf(client.transport.request(client.stopSessionRequest(sessionId)),
     "stop")
+
+# ---------------------------------------------------------------------------
+# The viewing heartbeat
+# ---------------------------------------------------------------------------
+
+proc markViewingRequest*(client: HarborClient; sessionId: string): HttpRequest =
+  ## `PUT /api/v1/sessions/{id}/viewing`: the operator is looking at the
+  ## session's waiting item now, so the server holds it (answers 204).
+  newRequest(hmPut, client.sessionPath(sessionId, "/viewing"), "",
+    client.auth.authHeaders())
+
+proc markViewing*(client: HarborClient; sessionId: string): JsonNode {.discardable.} =
+  actionOutcomeOf(client.transport.request(client.markViewingRequest(sessionId)),
+    "viewing heartbeat")

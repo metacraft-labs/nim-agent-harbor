@@ -1,10 +1,10 @@
 ## The writes that drive a session, sent to a real Agent Harbor REST server
 ## over the library's native transport: a follow-up prompt, an answer to a
-## question, a sudo decision and stop. Each is checked for what the server
-## does with it, and each refusal for arriving as `HarborActionRefused`
-## with the server's status and reason, never as success (Agent Harbor
-## `specs/Agent-Question-Automation.md` AQA-AREQ1-3: a refused answer is
-## shown as a failure).
+## question, a sudo decision, the viewing heartbeat and stop. Each is
+## checked for what the server does with it, and each refusal for arriving
+## as `HarborActionRefused` with the server's status and reason, never as
+## success (Agent Harbor `specs/Agent-Question-Automation.md` AQA-AREQ1-3:
+## a refused answer is shown as a failure).
 ##
 ## It starts `ah server start` (`nim_agent_harbor/testing/real_server.nim`)
 ## with authentication on and runs one probe task to its end
@@ -128,6 +128,15 @@ suite "real ah-rest-server session actions":
       check noBroker != nil
       if noBroker != nil:
         check noBroker.status == 404
+
+      # The viewing heartbeat is accepted (204, no body), and refused for a
+      # session the server does not have.
+      check client.markViewing(sessionId) == newJObject()
+      let viewingMissing = refusalOf(proc() =
+        discard client.markViewing("no-such-session"))
+      check viewingMissing != nil
+      if viewingMissing != nil:
+        check viewingMissing.status == 404
 
       # Stop is accepted, and the session's report then says it ended.
       discard client.stopSession(sessionId)
