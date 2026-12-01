@@ -1,7 +1,8 @@
 ## The writes that drive one Agent Harbor session: a follow-up prompt, an
 ## answer to a question or permission gate the session is held on (or to a
-## task's feedback request), a sudo or domain approval decision, stop, pause
-## and resume, and the viewing heartbeat.
+## task's feedback request), a sudo or domain approval decision, an
+## approval request's verdict, stop, pause and resume, and the viewing
+## heartbeat.
 ##
 ## Each write has three forms, as the inbox cursor calls do:
 ##
@@ -288,6 +289,40 @@ proc decideApproval*(client: HarborClient; sessionId, requestId: string;
   ## has no such pending approval or no broker armed.
   actionOutcomeOf(client.transport.request(client.decideApprovalRequest(
     sessionId, requestId, kind, verdict, credential)), $kind & " decision")
+
+# ---------------------------------------------------------------------------
+# An approval request's verdict
+# ---------------------------------------------------------------------------
+
+proc approvalVerdictRequest*(client: HarborClient; approvalId: string;
+                             approve: bool; reason = "";
+                             editedText = ""): HttpRequest =
+  ## `POST /api/v1/approval-requests/{id}/decision`
+  ## (`ApprovalDecisionRequest`): approve, approve with `editedText` in place
+  ## of the agent's text (a message step only), or reject with a `reason`,
+  ## which a rejection needs.
+  ##
+  ## The server takes a verdict only with the person credential of
+  ## agent-harbor `specs/Interactive-Login-Requests.md` APR-AREQ6: the
+  ## desktop app's or the signed-in WebUI's UI credential, and an
+  ## operating-system confirmation of this request. A client that has only
+  ## an API key or a bearer token is refused with 403, which
+  ## `actionOutcomeOf` raises as a `HarborActionRefused`.
+  if not approve and reason.strip().len == 0:
+    raise newException(HarborError, "a rejection needs a reason")
+  if not approve and editedText.len > 0:
+    raise newException(HarborError, "only an approval carries edited text")
+  var body = %*{"decision": (if approve: "approve" else: "reject")}
+  if editedText.len > 0: body["editedText"] = %editedText
+  if reason.strip().len > 0: body["reason"] = %reason
+  client.jsonPost(client.baseUrl & "/api/v1/approval-requests/" &
+    segment(approvalId) & "/decision", body)
+
+proc sendApprovalVerdict*(client: HarborClient; approvalId: string;
+                          approve: bool; reason = "";
+                          editedText = ""): JsonNode {.discardable.} =
+  actionOutcomeOf(client.transport.request(client.approvalVerdictRequest(
+    approvalId, approve, reason, editedText)), "approval verdict")
 
 # ---------------------------------------------------------------------------
 # Stop, pause, resume

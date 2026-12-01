@@ -18,8 +18,9 @@
 ## When no `ah` binary is available the test is skipped with the reason
 ## printed, so hosts without Agent Harbor stay green. Native only.
 
-import std/[json, os, osproc, strutils]
+import std/[json, os, osproc, strutils, times]
 import unittest
+import nim_everywhere
 import nim_agent_harbor
 import nim_agent_harbor/testing/real_server
 
@@ -143,3 +144,51 @@ suite "real ah-rest-server session actions":
       let report = client.fetchTaskReport(sessionId)
       echo "status after stop: ", report.status
       check report.status in ["stopped", "completed", "failed", "cancelled"]
+
+  test "an approval request's verdict needs the person credential":
+    # An approval request is created here directly (`POST
+    # /api/v1/approval-requests`, as a person may), for the probe session.
+    # Its verdict needs agent-harbor's person credential (APR-AREQ6 of
+    # `specs/Interactive-Login-Requests.md`): the Agent Harbor desktop app's
+    # or the signed-in WebUI's UI credential and an operating-system
+    # confirmation of the request. A client with an API key is refused with
+    # 403, which must arrive as `HarborActionRefused` carrying the server's
+    # reason, and the request stays pending (measured 2026-12-01, ah
+    # 0.6.17-dev).
+    if binary.len == 0:
+      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
+        "AH_SERVER_BIN is unset"
+      skip()
+    else:
+      let server = startServer(binary, apiKey)
+      defer: server.stop()
+      let client = server.liveClient(apiKeyAuth(apiKey))
+      let repoDir = server.root / "repo"
+      gitRepo(repoDir)
+      let sessionId = runProbeToItsEnd(client, repoDir)
+      let expires = (now().utc + initDuration(hours = 1)).format(
+        "yyyy-MM-dd'T'HH:mm:ss'Z'")
+      let created = client.transport.request(newRequest(hmPost,
+        server.baseUrl & "/api/v1/approval-requests",
+        $(%*{"category": "publication.approve",
+             "step": {"kind": "message", "summary": "Send the release note",
+                      "counterparty": "list@example.invalid",
+                      "text": "v1 is out"},
+             "sessionId": sessionId, "expiresAt": expires}),
+        @[header("Content-Type", "application/json")] &
+          apiKeyAuth(apiKey).authHeaders()))
+      check created.status == 200
+      let id = parseJson(created.body){"id"}.getStr()
+      check id.len > 0
+
+      let refused = refusalOf(proc() =
+        discard client.sendApprovalVerdict(id, approve = true))
+      check refused != nil
+      if refused != nil:
+        check refused.status == 403
+        check "person credential" in refused.detail
+
+      let after = client.transport.request(newRequest(hmGet,
+        server.baseUrl & "/api/v1/approval-requests/" & id, "",
+        apiKeyAuth(apiKey).authHeaders()))
+      check parseJson(after.body){"status"}.getStr() == "pending"

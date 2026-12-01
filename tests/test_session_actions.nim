@@ -140,6 +140,26 @@ suite "session action requests":
     check r.body == ""
     check r.headerOf("Authorization") == "ApiKey k"
 
+  test "an approval request's verdict: approve, edit-and-approve, reject":
+    let c = client()
+    let r = c.approvalVerdictRequest("12", approve = true)
+    check r.httpMethod == hmPost
+    check r.url == base & "/api/v1/approval-requests/12/decision"
+    check r.bodyOf == %*{"decision": "approve"}
+    check c.approvalVerdictRequest("12", approve = true,
+      editedText = "v1 is out today").bodyOf ==
+      %*{"decision": "approve", "editedText": "v1 is out today"}
+    check c.approvalVerdictRequest("12", approve = false,
+      reason = "not yet").bodyOf ==
+      %*{"decision": "reject", "reason": "not yet"}
+
+  test "a rejection needs a reason, and an edit is for an approval only":
+    expect HarborError:
+      discard client().approvalVerdictRequest("12", approve = false)
+    expect HarborError:
+      discard client().approvalVerdictRequest("12", approve = false,
+        reason = "no", editedText = "x")
+
   test "a session id is one path segment":
     check client().stopSessionRequest("a/b").url ==
       base & "/api/v1/sessions/a%2Fb/stop"
