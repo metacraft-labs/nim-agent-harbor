@@ -71,3 +71,35 @@ proc probeTask*(repoDir, prompt: string): CreateTaskRequest =
       acpStdioLaunchCommand: AcpStdioLaunchCommand(binary: "true"))],
     output: defaultOutput(),
     labels: newJObject())
+
+proc mockAgentTask*(workspaceDir, prompt, mockAgent, scenarioPath: string):
+    CreateTaskRequest =
+  ## A task whose session runs Agent Harbor's `mock-agent` on a scenario, so
+  ## it lives and acts as the scenario says (asks for a permission, answers a
+  ## prompt) without a model. The shape is the one Agent Harbor's own suite
+  ## launches mock-agent with (relayed from its owners, 2026-12-01):
+  ##
+  ## - no `sandbox` key (and no `sudo`): the sandbox stays off. A sandbox of
+  ##   any mode starts a scope through the user's service manager, which a
+  ##   test server with its own `XDG_RUNTIME_DIR` cannot reach, so the agent
+  ##   never starts;
+  ## - `repo` mode `none` and the working copy `in_place` in `workspaceDir`:
+  ##   the default working copy needs a FUSE mount;
+  ## - an empty model: mock-agent has no `session/set_model`, so naming one
+  ##   fails the launch.
+  CreateTaskRequest(
+    prompt: prompt,
+    repo: RepoConfig(mode: "none"),
+    runtime: defaultRuntime(),
+    workspacePath: workspaceDir,
+    workingCopyMode: "in_place",
+    # The client always sends `delivery`, and the server refuses an empty
+    # mode; `patch` is the client's default and needs no branch.
+    delivery: defaultDelivery(),
+    agents: @[AgentConfig(
+      agent: AgentSoftware(software: "acp", version: "test"),
+      count: 1,
+      acpStdioLaunchCommand: AcpStdioLaunchCommand(binary: mockAgent,
+        args: @["--disable-follower", "--scenario", scenarioPath]))],
+    output: defaultOutput(),
+    labels: newJObject())

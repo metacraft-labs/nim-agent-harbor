@@ -55,6 +55,14 @@ proc serverBinary*(): string =
   if result.len == 0:
     result = findExe("ah")
 
+proc mockAgentBinary*(): string =
+  ## Agent Harbor's `mock-agent` (`cargo build -p mock-agent --bin
+  ## mock-agent` in an agent-harbor checkout), named by `MOCK_AGENT_BIN` or
+  ## found on `PATH`; "" when there is none.
+  result = getEnv("MOCK_AGENT_BIN")
+  if result.len == 0:
+    result = findExe("mock-agent")
+
 proc freePort*(): Port =
   ## A loopback port no one listens on at the moment of the call.
   let socket = newSocket()
