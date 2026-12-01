@@ -42,6 +42,8 @@ test-native:
     nim c -r {{paths}} tests/test_discovery.nim
     nim c -r {{paths}} tests/test_inbox.nim
     nim c -r {{paths}} tests/test_session_requests.nim
+    nim c -r {{paths}} tests/test_session_actions.nim
+    nim c -r {{paths}} tests/test_real_server_actions.nim
     nim c -r --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c -r --threads:on {{paths}} tests/test_real_server_ready.nim
@@ -52,6 +54,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_fleet.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_inbox.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_requests.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_actions.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_discovery_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_real_server_node.nim
 

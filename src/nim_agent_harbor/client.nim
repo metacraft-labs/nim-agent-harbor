@@ -269,13 +269,6 @@ proc streamSessionEvents*(client: HarborClient; sessionId: string;
   client.streamTransport(newRequest(hmGet,
     client.baseUrl & "/api/v1/sessions/" & sessionId & "/events", "", headers), onEvent)
 
-proc stopSession*(client: HarborClient; sessionId: string) =
-  let response = client.transport.request(newRequest(hmPost,
-    client.baseUrl & "/api/v1/sessions/" & sessionId & "/stop", "{}",
-    @[header("Content-Type", "application/json")] & client.auth.authHeaders()))
-  if response.status < 200 or response.status >= 300:
-    raise newException(HarborError, response.body)
-
 type
   SseReader* = object
     ## Incremental reader of a `text/event-stream` body, fed one line at a
