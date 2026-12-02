@@ -1,37 +1,27 @@
 ## Reprobuild project file for nim-agent-harbor.
 ##
-## **Typed-Cross-Project-Deps rollout — the first genuine Nim-library
-## CONSUMER (SC-11 develop-mode from-source sibling consumption).** Unlike
-## the Wave-0 leaves (nim-acp / nim-termctl / nim-pty / nim-libvterm /
-## nim-stackable-hooks / nim-everywhere), this repo is NOT a leaf: its
-## ``src/`` imports a sibling workspace Nim library at build time —
-## ``src/nim_agent_harbor/client.nim`` and ``.../fake.nim`` both
-## ``import nim_everywhere`` (the umbrella at ``../nim-everywhere/src/
-## nim_everywhere.nim``). The repo's own ``Justfile`` resolves that import
-## with a hand-maintained ``paths := "--path:src --path:../nim-everywhere/src"``
-## (``Justfile:4``) threaded onto every ``nim c``. This recipe expresses
-## that sibling dependency the reprobuild-native way instead:
+## **A Nim-library consumer.** Unlike the leaf packages (nim-acp,
+## nim-termctl, nim-pty, nim-libvterm, nim-stackable-hooks, nim-everywhere),
+## this repo is NOT a leaf: its ``src/`` imports a sibling workspace Nim
+## library at build time — ``src/nim_agent_harbor/client.nim`` and
+## ``.../fake.nim`` both ``import nim_everywhere`` (the umbrella at
+## ``../nim-everywhere/src/nim_everywhere.nim``). The repo's own
+## ``Justfile`` resolves that import with a hand-maintained
+## ``paths := "--path:src --path:../nim-everywhere/src"`` threaded onto
+## every ``nim c``. This recipe expresses that sibling dependency the
+## reprobuild-native way instead:
 ##
 ##   * ``uses: "nim-everywhere"`` names the sibling PRODUCER project by its
-##     workspace directory name (the selector ``findSiblingProjectFile``
-##     resolves to ``../nim-everywhere/repro.nim``). The producer declares
-##     ``library nim_everywhere`` (``nim-everywhere/repro.nim:167``) with no
-##     ``exportedPath`` (convention default ``"src"``), so the SC-11 Nim
-##     library-source channel (Cross-Repo-Source-Consumption.md §4.2a)
-##     builds the sibling from source and threads its ``src/`` onto THIS
-##     repo's ``nim c --path:`` via the ``nimPathDirs`` aux channel — no
-##     hardcoded ``../nim-everywhere/src``, no direnv, no Justfile ``--path:``.
-##     Editing the sibling's ``src/`` invalidates+rebuilds this repo's test
-##     compiles (the reused SC-4 fold, §4.2a.5).
+##     workspace directory name (it resolves to ``../nim-everywhere/repro.nim``).
+##     The producer declares ``library nim_everywhere`` with no
+##     ``exportedPath`` (convention default ``"src"``), so reprobuild builds
+##     the sibling from source and puts its ``src/`` on THIS repo's
+##     ``nim c --path:`` — no hardcoded ``../nim-everywhere/src``, no direnv,
+##     no Justfile ``--path:``. Editing the sibling's ``src/`` invalidates
+##     and rebuilds this repo's test compiles.
 ##
-## nim-everywhere is in the rollout's AVAILABLE set (it ships a landed
-## ``repro.nim`` with ``library nim_everywhere``), so this is a proper
-## ``uses: "<sibling>"`` develop-mode consumption per SC-11 — NOT a SKIP and
-## NOT a hardcoded path.
-##
-## A Mode 1 / Mode 3 hybrid (per
-## ``reprobuild-specs/Three-Mode-Convention-System.md``) modelled on the
-## canonical ``runquota/repro.nim`` / ``nim-acp/repro.nim`` recipes:
+## The recipe declares its toolchain floor and a typed test graph, modelled
+## on the canonical ``runquota/repro.nim`` / ``nim-acp/repro.nim`` recipes:
 ##
 ## * Declares the toolchain floor via ``uses:`` (``nim`` + ``gcc``) plus the
 ##   sibling ``uses: "nim-everywhere"`` edge. Mirrors the nimble file's
@@ -44,35 +34,35 @@
 ## * Emits, per test file under ``tests/``, a BUILD edge
 ##   (``buildNimUnittest.build``) that compiles ``build/test-bin/<stem>`` and
 ##   an EXECUTE edge (``edge.testBinary.run``) that runs it — the two-edge
-##   test template from ``reprobuild-specs/Package-Model.md`` §"The test
-##   template", exactly as reprobuild's own ``repro.nim`` does it. The BUILD
+##   test template reprobuild's own ``repro.nim`` uses. The BUILD
 ##   halves collect into ``test-builds`` and the EXECUTE halves into ``test``
 ##   so ``repro build test`` / ``repro test`` materialise the runnable
 ##   closure.
 ##
-## **``paths = @["src"]``.** The repo ships no ``config.nims`` / ``nim.cfg``;
-## its ``Justfile`` supplies ``--path:src`` explicitly on every ``nim c``
-## line (the ``--path:../nim-everywhere/src`` half is now supplied by the
-## SC-11 channel, not this slot). So every BUILD edge passes
-## ``paths = @["src"]`` to reproduce the local ``--path:src``; without it
-## ``import nim_agent_harbor`` does not resolve. ``src`` and the nimble file
-## are ``extraInputs`` so the monitor tracks the transitively imported
-## ``src/nim_agent_harbor/`` modules.
+## **``paths = @["src"]``.** The ``Justfile`` supplies ``--path:src``
+## explicitly on every ``nim`` line (the ``--path:../nim-everywhere/src``
+## half comes from the ``uses: "nim-everywhere"`` sibling, not this slot), so every compile
+## edge passes ``paths = @["src"]``. ``src``, the nimble file and the
+## repo-root ``config.nims`` (worktree-local nimcache) are ``extraInputs``.
 ##
-## **Per-test platform gating.** The single ``tests/test_agent_harbor.nim``
-## imports only ``std/json``, ``std/strutils``, ``unittest``, and
-## ``nim_agent_harbor`` (which pulls in the sibling ``nim_everywhere``). It
-## carries NO ``{.error.}`` module guard, NO OS-only import, and NO
-## ``when defined(<os>)`` head-guard — it compiles + runs to ``exit 0`` on
-## this Linux host under the default native backend, exactly what the repo's
-## own ``just test-native`` (``nim c -r --path:src …``) runs. So there is a
-## single unconditional test edge — no per-OS partition. (The repo's
-## ``just test`` also runs a ``nim js`` pass via
-## ``tools/nim-js-test-gate.sh``; the JS backend is a separate matrix point
-## outside the two-edge native template — the native ``nim c -r`` pass is
-## the baseline this corpus models, mirroring how the ``nim-everywhere``
-## leaf recipe models the default-native pass and treats the JS/backend
-## matrix reruns as a follow-on define/backend overlay on the same sources.)
+## **What the graph runs.** Everything ``just build`` / ``just test`` ran
+## before they became ``repro build`` / ``repro test``:
+##
+##   * ``check-dependencies`` (``tools/check-dependencies.sh``) as a shell
+##     edge;
+##   * every native test file of ``test-native`` (``nativeTestSpecs``), with
+##     the recipe's defines, as a compile + execute pair;
+##   * the browser-target ``nim js`` compiles of ``build-js``
+##     (``jsBuildSpecs``, compile-only);
+##   * the Node runs of ``test-js`` (``jsTestSpecs``): a ``nim js
+##     -d:nodejs`` compile and a ``node`` edge that runs
+##     ``tools/nim-js-test-gate.cjs`` on the emitted module, the same
+##     pass/fail rule (failure sentinels, exit status, an ``[OK]`` line) the
+##     direct recipe applies.
+##
+## The real-server tests start the installed Agent Harbor server (``ah`` on
+## the PATH, or ``AH_SERVER_BIN``); their execute edges name ``ah`` as a
+## tool so it is on the action's PATH.
 ##
 ## **Tool provisioning.** On Linux/macOS ``defaultToolProvisioning "path"``
 ## matches the canonical recipes: the nix dev shell puts ``nim`` + ``gcc``
@@ -103,32 +93,72 @@ import ct_test_nim_unittest
 
 type
   AgentHarborTestSpec = object
-    ## One entry per test file. ``source`` is the repo-relative ``.nim``
-    ## path; ``binary`` is the ``build/test-bin/<stem>`` output.
-    source: string
-    binary: string
+    ## One entry per test file ``tests/<stem>.nim``.
+    stem: string
+    defines: seq[string]
+      ## ``-d:`` defines the ``Justfile`` passes for this file.
+    fixtures: string
+      ## A fixture directory the test embeds; empty when none.
+    realServer: bool
+      ## The test starts the installed Agent Harbor server.
+    compiler: bool
+      ## The test runs the Nim compiler recorded at its build.
+    git: bool
+      ## The test runs ``git`` (it makes a repository for the probe task).
 
-# The corpus includes portable protocol assertions and a native real-TCP
-# control-deadline suite. The latter is deliberately outside the JS gate. It compiles
-# + runs to exit 0 on every host (pure ``std/json`` + ``std/strutils`` +
-# ``unittest`` + ``nim_agent_harbor``/``nim_everywhere`` — no OS gate), so
-# there is one unconditional edge and no per-OS partition.
-const portableTestSpecs: seq[AgentHarborTestSpec] = @[
-  AgentHarborTestSpec(source: "tests/test_native_stream_lifecycle.nim",
-    binary: "build/test-bin/test_native_stream_lifecycle"),
-  AgentHarborTestSpec(source: "tests/test_native_deadlines.nim",
-    binary: "build/test-bin/test_native_deadlines"),
-  AgentHarborTestSpec(source: "tests/test_native_stream_until.nim",
-    binary: "build/test-bin/test_native_stream_until"),
-  AgentHarborTestSpec(source: "tests/test_real_server_ready.nim",
-    binary: "build/test-bin/test_real_server_ready"),
-  AgentHarborTestSpec(source: "tests/test_agent_harbor.nim",
-    binary: "build/test-bin/test_agent_harbor"),
-  AgentHarborTestSpec(source: "tests/test_session_fleet.nim",
-    binary: "build/test-bin/test_session_fleet"),
-  AgentHarborTestSpec(source: "tests/test_discovery.nim",
-    binary: "build/test-bin/test_discovery"),
+# The native corpus: every file the ``Justfile``'s ``test-native`` recipe
+# runs, with the flags it passes. ``futureLogging`` is the define the stream
+# lifecycle test needs; ``buildNimUnittest`` compiles every binary
+# ``--threads:on`` (the recipe names it for four of them; it is Nim 2's
+# default for the rest). ``fixtures`` names the captured server answers a test
+# embeds with ``staticRead``. The real-server files start the installed
+# Agent Harbor server (``ah``, or ``AH_SERVER_BIN``); see ``ah`` below.
+const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
+  AgentHarborTestSpec(stem: "test_native_stream_lifecycle",
+    defines: @["futureLogging"]),
+  AgentHarborTestSpec(stem: "test_agent_harbor"),
+  AgentHarborTestSpec(stem: "test_real_server_auth", realServer: true),
+  AgentHarborTestSpec(stem: "test_real_server_fleet", realServer: true),
+  AgentHarborTestSpec(stem: "test_real_server_session_events",
+    realServer: true),
+  AgentHarborTestSpec(stem: "test_real_server_cli", realServer: true,
+    compiler: true),
+  AgentHarborTestSpec(stem: "test_session_fleet", fixtures: "tests/fixtures/fleet"),
+  AgentHarborTestSpec(stem: "test_discovery"),
+  AgentHarborTestSpec(stem: "test_inbox", fixtures: "tests/fixtures/inbox"),
+  AgentHarborTestSpec(stem: "test_session_requests"),
+  AgentHarborTestSpec(stem: "test_session_actions"),
+  AgentHarborTestSpec(stem: "test_real_server_actions", realServer: true,
+    git: true),
+  AgentHarborTestSpec(stem: "test_native_deadlines"),
+  AgentHarborTestSpec(stem: "test_native_stream_until"),
+  AgentHarborTestSpec(stem: "test_real_server_ready", realServer: true),
+  AgentHarborTestSpec(stem: "test_nimcache_is_worktree_local", compiler: true),
 ]
+
+# The JS matrix. ``build-js`` compiles ``jsBuildSpecs`` for the browser target
+# (compile-only); ``test-js`` compiles ``jsTestSpecs`` for Node and runs each
+# through the JS test gate. Keep both in step with the ``Justfile``.
+const jsBuildSpecs: seq[AgentHarborTestSpec] = @[
+  AgentHarborTestSpec(stem: "test_agent_harbor"),
+  AgentHarborTestSpec(stem: "test_session_fleet", fixtures: "tests/fixtures/fleet"),
+  AgentHarborTestSpec(stem: "test_inbox", fixtures: "tests/fixtures/inbox"),
+  AgentHarborTestSpec(stem: "test_session_requests"),
+  AgentHarborTestSpec(stem: "test_discovery_node"),
+  AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
+]
+const jsTestSpecs: seq[AgentHarborTestSpec] = @[
+  AgentHarborTestSpec(stem: "test_agent_harbor"),
+  AgentHarborTestSpec(stem: "test_session_fleet", fixtures: "tests/fixtures/fleet"),
+  AgentHarborTestSpec(stem: "test_inbox", fixtures: "tests/fixtures/inbox"),
+  AgentHarborTestSpec(stem: "test_session_requests"),
+  AgentHarborTestSpec(stem: "test_session_actions"),
+  AgentHarborTestSpec(stem: "test_discovery_node"),
+  AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
+]
+
+# The JS pass/fail rule, shared with the ``Justfile``'s ``test-js`` recipe.
+const JsTestGate = "tools/nim-js-test-gate.cjs"
 
 package nim_agent_harbor:
   devEnv:
@@ -144,20 +174,25 @@ package nim_agent_harbor:
     # nimble file's ``requires "nim >= 2.0.0"`` (the nix dev shell supplies
     # Nim 2.2.x).
     "nim >=2.0"
-    # ``just`` runs the Justfile cross-checks (``just build`` / ``just test``)
-    # that CI re-plays inside this environment; the environment's PATH holds
+    # ``just`` runs the ``Justfile`` inside this environment; its PATH holds
     # only declared tools, so an undeclared ``just`` is "Requested command not
     # found: 'just'" (Windows) / "cannot execute just" (macOS).
     "just >=1"
-    when defined(windows):
-      # ``just`` runs recipes with ``sh``; ``check-dependencies.sh`` and
-      # ``nim-js-test-gate.sh`` are bash scripts (Git for Windows' bash, whose
-      # launcher also puts grep, mktemp and tee on the script's PATH); and
-      # ``nim js -r`` (``just test-js``) executes the compiled JS under
-      # ``node``. Linux/macOS get all three from the flake dev shell.
-      "sh"
-      "bash >=4"
-      "node >=18"
+    # ``tools/check-dependencies.sh`` runs as a graph edge under ``bash``
+    # and searches with ``grep``.
+    "sh"
+    "bash >=4"
+    "grep"
+    # Runs the ``nim js -d:nodejs`` output of the JS test matrix.
+    "node >=18"
+    # The real-server tests start the installed Agent Harbor server, which
+    # path provisioning finds on the PATH. No package declares an ``ah``
+    # archive for Windows' tarball provisioning, so the Windows graph does
+    # not name it.
+    when not defined(windows):
+      "ah"
+    # ``test_real_server_actions`` makes a git repository for its probe task.
+    "git"
     # The C back-end `nim c` shells out to: Apple clang on macOS, gcc elsewhere.
     # The action PATH holds only declared tools, so macOS needs clang declared
     # (otherwise: `clang: command not found`).
@@ -166,8 +201,7 @@ package nim_agent_harbor:
     else:
       "gcc >=12"
 
-    # Sibling Nim-library producer (SC-11 develop-mode from-source
-    # consumption). ``src/nim_agent_harbor/{client,fake}.nim`` ``import
+    # Sibling Nim-library producer, built from source. ``src/nim_agent_harbor/{client,fake}.nim`` ``import
     # nim_everywhere``; naming the ``nim-everywhere`` workspace project here
     # makes reprobuild build it from source (its ``library nim_everywhere``)
     # and thread its ``src/`` onto this repo's ``nim c --path:`` via the
@@ -183,56 +217,138 @@ package nim_agent_harbor:
   library nim_agent_harbor
 
   build:
-    # Two-edge test template (Package-Model.md §"The test template"): one
+    # Reprobuild's two-edge test template: one
     # compile-only BUILD edge + one EXECUTE edge per test file. BUILD halves
     # collect into ``test-builds`` (compile-only verification); EXECUTE
     # halves collect into ``test`` so ``repro test`` / ``repro build test``
     # materialise the runnable closure (each execute edge transitively
     # depends on its build edge). ``paths = @["src"]`` reproduces the repo's
     # ``--path:src``; the sibling ``nim_everywhere`` src root is threaded
-    # automatically by the SC-11 ``nimPathDirs`` channel off ``uses:
+    # automatically by reprobuild off ``uses:
     # "nim-everywhere"``.
     var testBuildActions: seq[BuildActionDef] = @[]
     var testExecuteActions: seq[BuildActionDef] = @[]
 
-    proc emitTestPair(source, binary: string;
-                      buildActions, executeActions: var seq[BuildActionDef]) =
-      var lastSlash = -1
-      for i in 0 ..< binary.len:
-        if binary[i] == '/' or binary[i] == '\\':
-          lastSlash = i
-      let stem =
-        if lastSlash >= 0: binary[lastSlash + 1 .. ^1]
-        else: binary
+    proc compileInputs(spec: AgentHarborTestSpec): seq[string] =
+      result = @["src", "nim_agent_harbor.nimble", "config.nims"]
+      if spec.fixtures.len > 0:
+        result.add(spec.fixtures)
+
+    proc bindRuntimeTools(actionId: string; spec: AgentHarborTestSpec) =
+      ## The programs a test starts at run time. An execute action's PATH
+      ## holds only the tools it names, so each one is named here.
+      if spec.realServer:
+        when not defined(windows):
+          appendRegisteredActionToolIdentityRefs(actionId, ["ah"])
+      if spec.compiler:
+        appendRegisteredActionToolIdentityRefs(actionId, ["nim"])
+        when defined(macosx):
+          appendRegisteredActionToolIdentityRefs(actionId, ["clang"])
+        else:
+          appendRegisteredActionToolIdentityRefs(actionId, ["gcc"])
+      if spec.git:
+        appendRegisteredActionToolIdentityRefs(actionId, ["git"])
+
+    for spec in nativeTestSpecs:
       let edge = buildNimUnittest.build(
-        source = source,
-        binary = binary,
+        source = "tests/" & spec.stem & ".nim",
+        binary = "build/test-bin/" & spec.stem,
         paths = @["src"],
-        defines = (if source == "tests/test_native_stream_lifecycle.nim":
-          @["futureLogging"] else: @[]),
-        actionId = "nim_agent_harbor.test_build." & stem,
-        # The fleet test embeds the captured server responses it reads.
-        extraInputs = @["src", "nim_agent_harbor.nimble"] &
-          (if source == "tests/test_session_fleet.nim": @["tests/fixtures/fleet"]
-           else: @[]))
+        defines = spec.defines,
+        actionId = "nim_agent_harbor.test_build." & spec.stem,
+        extraInputs = compileInputs(spec))
       # Bind Nim's real platform C backend to the compile action.
       when defined(macosx):
         appendRegisteredActionToolIdentityRefs(edge.action.id, ["clang"])
       else:
         appendRegisteredActionToolIdentityRefs(edge.action.id, ["gcc"])
-      buildActions.add(edge.action)
+      testBuildActions.add(edge.action)
       # ``registerImplicitName = false`` because the BUILD edge already owns
       # the binary basename as the implicit target name; the explicit
       # ``actionId`` is the execute edge's selector (mirrors reprobuild's
       # ``repro.nim`` two-edge shape).
+      # A test that compiles a program at run time (``compiler``) reads
+      # ``src`` then, not only through its binary, so the run edge names it.
+      let runInputs =
+        if spec.compiler: @["src", "nim_agent_harbor.nimble", "config.nims"]
+        else: newSeq[string]()
       let executeEdge = edge.testBinary.run(
-        actionId = "nim_agent_harbor.test_execute." & stem,
-        registerImplicitName = false)
-      executeActions.add(executeEdge)
+        actionId = "nim_agent_harbor.test_execute." & spec.stem,
+        registerImplicitName = false,
+        extraInputs = runInputs)
+      bindRuntimeTools(executeEdge.id, spec)
+      testExecuteActions.add(executeEdge)
 
-    for spec in portableTestSpecs:
-      emitTestPair(spec.source, spec.binary,
-        testBuildActions, testExecuteActions)
+    # --- JavaScript back-end ---------------------------------------------
+    # ``build-js``: ``nim js`` for the browser target (no ``-d:nodejs``),
+    # compile-only, exactly as the recipe does; nothing runs the output.
+    var jsBuildActions: seq[BuildActionDef] = @[]
+    for spec in jsBuildSpecs:
+      jsBuildActions.add(nim.js(
+        source = "tests/" & spec.stem & ".nim",
+        # ``.browser.js``: the implicit target name is the output basename,
+        # and the ``test-js`` edges below emit ``<stem>.js``.
+        output = "build/js/" & spec.stem & ".browser.js",
+        paths = @["src"],
+        actionId = "nim_agent_harbor.js_build." & spec.stem,
+        extraInputs = compileInputs(spec)))
+
+    # ``test-js``: ``nim js -r`` implies ``-d:nodejs`` (it makes a failing
+    # ``unittest`` exit non-zero under Node), so the compile edge adds it
+    # itself. The execute edge runs the emitted module through
+    # ``tools/nim-js-test-gate.cjs``, the same pass/fail rule the direct
+    # ``just test-js`` recipe applies: no failure sentinel, Node exits 0, and
+    # at least one ``[OK]`` line. Node's exit status alone would pass a module
+    # that registered no test at all.
+    var jsTestBuildActions: seq[BuildActionDef] = @[]
+    var jsTestExecuteActions: seq[BuildActionDef] = @[]
+    for spec in jsTestSpecs:
+      let jsOut = "build/js-test/" & spec.stem & ".js"
+      let jsTestBuildEdge = nim.js(
+        source = "tests/" & spec.stem & ".nim",
+        output = jsOut,
+        defines = @["nodejs"],
+        paths = @["src"],
+        actionId = "nim_agent_harbor.js_test_build." & spec.stem,
+        extraInputs = compileInputs(spec))
+      let jsTestExecuteEdge = node(
+        args = @[JsTestGate, jsOut],
+        actionId = "nim_agent_harbor.js_test_execute." & spec.stem,
+        after = @[jsTestBuildEdge],
+        extraInputs = @[JsTestGate, jsOut])
+      bindRuntimeTools(jsTestExecuteEdge.id, spec)
+      jsTestBuildActions.add(jsTestBuildEdge)
+      jsTestExecuteActions.add(jsTestExecuteEdge)
+
+    # --- Dependency boundary ----------------------------------------------
+    # ``just build`` and ``just test`` both start with ``check-dependencies``:
+    # the library must not import the ACP bindings, nor put their sources on
+    # the build's search path (the ``Justfile`` or ``repro.nim``'s ``uses:``).
+    # It reads only ``src``, ``tests``, the ``Justfile`` and ``repro.nim``, so it is an ordinary cacheable check. A bare
+    # ``repro build`` leaves out every action of the ``test`` collection, so
+    # the check is declared twice, once for each entry point; on a tree that
+    # passed one, the other answers from the same inputs.
+    proc dependencyCheck(entryPoint: string): BuildActionDef =
+      result = shell(
+        command = "bash tools/check-dependencies.sh",
+        actionId = "nim_agent_harbor.check_dependencies." & entryPoint,
+        extraInputs = @["tools/check-dependencies.sh", "src", "tests",
+                        "Justfile", "repro.nim"])
+      appendRegisteredActionToolIdentityRefs(result.id, ["sh", "bash", "grep"])
+    let buildDependencyCheck = dependencyCheck("build")
+    let testDependencyCheck = dependencyCheck("test")
+
+    discard collect("js-build", jsBuildActions)
+    discard collect("js-test-builds", jsTestBuildActions)
+    discard collect("js-test", jsTestExecuteActions)
+    # ``just build`` / ``just test`` span both back-ends and the dependency
+    # check, so all of it joins the collections a bare ``repro build`` and
+    # ``repro test`` run.
+    testBuildActions.add(jsBuildActions)
+    testBuildActions.add(jsTestBuildActions)
+    testBuildActions.add(buildDependencyCheck)
+    testExecuteActions.add(jsTestExecuteActions)
+    testExecuteActions.add(testDependencyCheck)
 
     discard collect("test", testExecuteActions)
     discard collect("test-builds", testBuildActions)

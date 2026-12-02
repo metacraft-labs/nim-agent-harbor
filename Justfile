@@ -3,7 +3,16 @@ alias fmt := format
 
 paths := "--path:src --path:../nim-everywhere/src"
 
-build: check-dependencies build-native build-js
+# `build` and `test` go through the Reprobuild graph (`repro.nim`), which
+# carries every leg the direct recipes below run: `check-dependencies`, each
+# native test binary with its flags, the browser-target `nim js` compiles,
+# and the Node runs judged by `tools/nim-js-test-gate.cjs`. A bare
+# `repro build` builds the test binaries and JS modules and runs the
+# dependency check; `repro test` also runs the tests. The direct recipes stay
+# for running one back-end by hand.
+build:
+    repro build
+
 
 build-native:
     nim c --threads:on -d:futureLogging {{paths}} tests/test_native_stream_lifecycle.nim
@@ -29,7 +38,8 @@ build-js:
     nim js {{paths}} tests/test_discovery_node.nim
     nim js {{paths}} tests/test_real_server_node.nim
 
-test: check-dependencies test-native test-js
+test:
+    repro test
 
 test-native:
     nim c -r --threads:on -d:futureLogging {{paths}} tests/test_native_stream_lifecycle.nim

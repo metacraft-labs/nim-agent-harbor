@@ -9,13 +9,18 @@
 ## through the client. Without a server binary the suite fails: a skipped
 ## suite here would read as a pass.
 
-import std/[json, os, osproc, streams, strutils, unittest]
+import std/[compilesettings, json, os, osproc, sequtils, streams, strutils, unittest]
 import nim_agent_harbor
 import nim_agent_harbor/testing/real_server
 
 const
   SelfSource = currentSourcePath()
   CompilerAtBuild = getCurrentCompilerExe()
+  # The search paths this test was compiled with: `src` and wherever the
+  # build resolved `nim_everywhere` (a sibling checkout, or the revision the
+  # lock pins). The launcher is compiled against the same ones, so it sees
+  # the same library sources this test does.
+  BuildSearchPaths = querySettingSeq(MultipleValueSetting.searchPaths)
 
 let
   root = SelfSource.parentDir.parentDir
@@ -26,9 +31,9 @@ proc compileCli(): string =
   createDir(workDir)
   result = workDir / "real_server_cli"
   let p = startProcess(nimExe, workingDir = root, options = {poStdErrToStdOut},
-    args = @["c", "--hints:off", "--warnings:off", "--path:src",
-             "--path:../nim-everywhere/src",
-             "--nimcache:" & (workDir / "nimcache"), "-o:" & result,
+    args = @["c", "--hints:off", "--warnings:off", "--path:src"] &
+           BuildSearchPaths.mapIt("--path:" & it) &
+           @["--nimcache:" & (workDir / "nimcache"), "-o:" & result,
              "src/nim_agent_harbor/testing/real_server_cli.nim"])
   let output = p.outputStream.readAll()
   if p.waitForExit() != 0 or not fileExists(result):
