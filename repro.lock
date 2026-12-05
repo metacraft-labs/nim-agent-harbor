@@ -10,5 +10,5 @@ deps = [
   { name = "nim-agent-harbor", self = "true", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-agent-harbor", revision = "a0ca2d0b47d890facfd20fb0240b3f695a2ed5f1", integrity = "git-sha1:a0ca2d0b47d890facfd20fb0240b3f695a2ed5f1", version = "", visibility = "public", participation = "", depends = "nim-everywhere", tags = "" },
   # The entry above is this repository itself; its revision changes on every landing,
   # so it is kept apart from the pins below and a merge that moves one of them never touches it.
-  { name = "nim-everywhere", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-everywhere", revision = "100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e", integrity = "git-sha1:100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e", version = "", visibility = "public", participation = "", depends = "", tags = "" }
+  { name = "nim-everywhere", coord_kind = "vcs", url = "https://github.com/metacraft-labs/nim-everywhere", revision = "a9cd458b25080c50047346d6f974e22ab442c17a", integrity = "git-sha1:a9cd458b25080c50047346d6f974e22ab442c17a", version = "", visibility = "public", participation = "", depends = "", tags = "" }
 ]
