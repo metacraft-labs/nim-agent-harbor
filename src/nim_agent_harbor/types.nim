@@ -331,9 +331,12 @@ proc taskToJson*(req: CreateTaskRequest): JsonNode =
     "delivery": {
       "mode": req.delivery.mode,
       "targetBranch": req.delivery.targetBranch
-    },
-    "labels": req.labels
+    }
   }
+  # Labels left unset (nil) are absent, as in `sessionToJson`: a nil node in
+  # the body would crash `$` when the request is sent.
+  if not req.labels.isNil:
+    result["labels"] = req.labels
   # Optional URLs must be absent, not empty strings: Harbor parses them as URLs.
   if req.repo.url.len == 0: result["repo"].delete("url")
   if sandbox.len > 0:

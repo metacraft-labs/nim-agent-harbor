@@ -468,6 +468,21 @@ suite "creating and prompting over the client":
     expect HarborError:
       discard client.createTask(CreateTaskRequest(prompt: "p", labels: newJObject()))
 
+  test "a task without labels is sent without them, and one with labels carries them":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(201, """{"task_id":"t"}""", sent))
+    check client.createTask(CreateTaskRequest(prompt: "p")).taskId == "t"
+    check sent[].len == 1
+    check sent[][0].url == "http://harbor.test/api/v1/tasks"
+    let bare = parseJson(sent[][0].body)
+    check bare["prompt"].getStr() == "p"
+    check not bare.hasKey("labels")
+    discard client.createTask(CreateTaskRequest(prompt: "p",
+      labels: %*{"team": "core"}))
+    check sent[].len == 2
+    check parseJson(sent[][1].body)["labels"] == %*{"team": "core"}
+
   test "a standalone session is created on the sessions route":
     let sent = new seq[HttpRequest]
     let client = newHarborClient("http://harbor.test/",
