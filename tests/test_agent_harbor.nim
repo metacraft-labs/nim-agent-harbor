@@ -293,3 +293,162 @@ suite "nim-agent-harbor":
       "overLimitBy": 4}"""))
     check consistent.noOperation
     check consistent.overLimitBy == 4
+
+proc quotaRejection(limit, used, current, remaining, over: int64): JsonNode =
+  ## A complete `context_limit` refusal carrying the given quota.
+  %*{"sessionId": "live", "accepted": false, "stopReason": "context_limit",
+    "limitChars": limit, "usedChars": used, "currentChars": current,
+    "remainingChars": remaining, "overLimitBy": over}
+
+suite "the wire shapes of requests and answers":
+  test "content blocks keep their kind, URI, MIME type and data":
+    for (wire, kind) in [("text", hcbText), ("image", hcbImage),
+                         ("audio", hcbAudio), ("resource", hcbResource),
+                         ("resource_link", hcbResource)]:
+      check contentBlockFromJson(%*{"type": wire}).kind == kind
+    check contentBlockFromJson(newJObject()).kind == hcbText
+    var image = harborImageBlock("file:///shot.png", "image/png")
+    image.data = "iVBORw0KGgo="
+    let node = contentBlockToJson(image)
+    check node == %*{"type": "image", "uri": "file:///shot.png",
+      "mimeType": "image/png", "data": "iVBORw0KGgo="}
+    check contentBlockFromJson(node) == image
+    # Empty optional fields stay off the wire.
+    check contentBlockToJson(harborAudioBlock("file:///a.wav")) ==
+      %*{"type": "audio", "uri": "file:///a.wav"}
+
+  test "a task request leaves the caller's agent settings unchanged":
+    let settings = %*{"temperature": 0}
+    let node = taskToJson(CreateTaskRequest(agents: @[AgentConfig(
+      agent: AgentSoftware(software: "acp", version: "latest"), model: "mock",
+      count: 1, settings: settings)]))
+    check node["agents"][0]["settings"] == %*{"temperature": 0, "model": "mock"}
+    check settings == %*{"temperature": 0}
+
+  test "an agent's display name is sent only when it has one":
+    let agent = AgentConfig(agent: AgentSoftware(software: "acp", version: "latest"),
+      count: 1)
+    check not taskToJson(CreateTaskRequest(agents: @[agent]))["agents"][0].hasKey(
+      "display_name")
+    var named = agent
+    named.displayName = "reviewer"
+    check taskToJson(CreateTaskRequest(agents: @[named]))["agents"][0][
+      "display_name"].getStr() == "reviewer"
+
+  test "every sandbox setting has its own key, and unset ones are left out":
+    let full = taskToJson(CreateTaskRequest(sandbox: SandboxConfig(
+      mode: "static", allowNetwork: true, containers: true, vm: true,
+      allowKvm: true, debug: true, rwPaths: @["/rw"], overlayPaths: @["/ov"],
+      blacklistPaths: @["/bl"], tmpfsSize: "1G",
+      limits: SandboxLimits(pidsMax: 64, memoryMax: "4G", memoryHigh: "3G",
+        cpuMax: "200000 100000", ioMax: "8:0 rbps=1048576"))))
+    check full["sandbox"] == %*{"mode": "static", "allow-network": true,
+      "containers": true, "vm": true, "allow-kvm": true, "debug": true,
+      "rw-paths": ["/rw"], "overlay-paths": ["/ov"], "blacklist-paths": ["/bl"],
+      "tmpfs-size": "1G", "limits": {"pids-max": 64, "memory-max": "4G",
+        "memory-high": "3G", "cpu-max": "200000 100000",
+        "io-max": "8:0 rbps=1048576"}}
+    check taskToJson(CreateTaskRequest(sandbox: SandboxConfig(mode: "dynamic")))[
+      "sandbox"] == %*{"mode": "dynamic"}
+    check not taskToJson(CreateTaskRequest()).hasKey("sandbox")
+
+  test "a task request's repo, runtime and LLM provider":
+    let bare = taskToJson(CreateTaskRequest(prompt: "p",
+      repo: RepoConfig(mode: "none"),
+      runtime: RuntimeConfig(kind: "devcontainer", devcontainerPath: ".devcontainer",
+        cpu: 2, memoryMiB: 512)))
+    # An empty URL is absent, not "": Harbor parses it as a URL.
+    check bare["repo"] == %*{"mode": "none", "branch": "", "commit": ""}
+    check bare["runtime"] == %*{"type": "devcontainer",
+      "devcontainerPath": ".devcontainer", "resources": {"cpu": 2, "memoryMiB": 512}}
+    check not bare.hasKey("llmProvider")
+    let provider = taskToJson(CreateTaskRequest(llmProvider: LlmProviderConfig(
+      apiStyle: "openai", baseUrl: "https://llm.example/v1", apiKey: "sk", model: "m")))
+    check provider["llmProvider"] == %*{"apiStyle": "openai",
+      "baseUrl": "https://llm.example/v1", "apiKey": "sk", "model": "m"}
+
+  test "a standalone session request carries its labels when it has them":
+    let labelled = sessionToJson(CreateSessionRequest(prompt: "p",
+      agent: defaultAgent(), labels: %*{"team": "core"}))
+    check labelled["labels"] == %*{"team": "core"}
+    check not sessionToJson(CreateSessionRequest(prompt: "p",
+      agent: defaultAgent())).hasKey("labels")
+
+  test "a task answer's status and links":
+    let response = taskResponseFromJson(%*{"task_id": "t", "session_ids": ["s"],
+      "status": "queued", "links": {"self": "/self", "events": "/events",
+        "logs": "/logs"}})
+    check response.status == "queued"
+    check response.links == LinkSet(self: "/self", events: "/events", logs: "/logs")
+
+  test "a prompt answer without accepted is not accepted":
+    check not promptAcceptedFromJson(%*{"sessionId": "s"}).accepted
+
+  test "a quota field that is not an integer reads as absent (-1)":
+    let response = promptAcceptedFromJson(%*{"accepted": false,
+      "limitChars": "16000", "usedChars": 1.5, "currentChars": true,
+      "remainingChars": newJNull(), "overLimitBy": [4]})
+    check response.limitChars == -1
+    check response.usedChars == -1
+    check response.currentChars == -1
+    check response.remainingChars == -1
+    check response.overLimitBy == -1
+    check eventFromJson(%*{"type": "file_edit", "lines_added": "5"}).linesAdded == 0
+
+  test "a quota rejection must be complete and consistent":
+    # Consistent: over the limit by exactly overLimitBy, and remainingChars is
+    # what the current text leaves, or 0 when nothing is held yet.
+    check promptAcceptedFromJson(quotaRejection(100, 104, 100, 0, 4)).noOperation
+    check promptAcceptedFromJson(quotaRejection(100, 101, 0, 100, 1)).noOperation
+    check promptAcceptedFromJson(quotaRejection(100, 101, 0, 0, 1)).noOperation
+    # A zero limit, a use that does not pass the limit, a use below the
+    # current text, or a remainder that matches neither reading: no rejection.
+    check not promptAcceptedFromJson(quotaRejection(0, 5, 0, 0, 5)).noOperation
+    check not promptAcceptedFromJson(quotaRejection(100, 100, 100, 0, 0)).noOperation
+    check not promptAcceptedFromJson(quotaRejection(100, 150, 200, 0, 50)).noOperation
+    check not promptAcceptedFromJson(quotaRejection(100, 101, 0, 50, 1)).noOperation
+
+  test "a consistent quota is no rejection without the context-limit refusal":
+    let otherReason = quotaRejection(100, 104, 100, 0, 4)
+    otherReason["stopReason"] = %"delivery_uncertain"
+    check not promptAcceptedFromJson(otherReason).noOperation
+    let notBool = quotaRejection(100, 104, 100, 0, 4)
+    notBool["accepted"] = %"false"
+    check not promptAcceptedFromJson(notBool).noOperation
+    let delivered = quotaRejection(100, 104, 100, 0, 4)
+    delivered["operationId"] = %"op-1"
+    check not promptAcceptedFromJson(delivered).noOperation
+
+  test "every event type reads as its kind, and an unknown one as hekUnknown":
+    for (wire, kind) in [("log", hekLog), ("thought", hekThought),
+        ("tool_use", hekToolUse), ("tool_result", hekToolResult),
+        ("file_edit", hekFileEdit), ("diff", hekDiff), ("workspace", hekWorkspace),
+        ("workspace_ready", hekWorkspace), ("delivery", hekDelivery),
+        ("llm_request", hekLlmRequest), ("sub_agent", hekSubAgent),
+        ("status", hekStatus), ("something_new", hekUnknown)]:
+      check eventFromJson(%*{"type": wire}).kind == kind
+    check eventFromJson(newJObject()).kind == hekUnknown
+
+  test "an event's fields are read under each of their wire names":
+    check eventFromJson(%*{"type": "thought", "thought": "reading"}).message == "reading"
+    check eventFromJson(%*{"type": "log", "message": "m", "thought": "t"}).message == "m"
+    check eventFromJson(%*{"type": "diff", "path": "src/a.nim"}).filePath == "src/a.nim"
+    check eventFromJson(%*{"type": "workspace", "mount_path": "/m"}).mountPath == "/m"
+    check eventFromJson(%*{"type": "workspace", "workspace_path": "/w"}).mountPath == "/w"
+    check eventFromJson(%*{"type": "workspace",
+      "working_copy_mode": "overlay"}).workingCopyMode == "overlay"
+    let edit = eventFromJson(%*{"type": "file_edit", "lines_added": 5,
+      "lines_removed": 1, "timestamp": 1714300003000'i64})
+    check edit.linesAdded == 5
+    check edit.linesRemoved == 1
+    check edit.timestamp == 1714300003000'i64
+
+  test "event history reads both spellings, and counts its events by default":
+    let camel = eventHistoryFromJson(%*{"events": [{"type": "log"}],
+      "hasMore": true, "oldestTimestamp": 42, "totalCount": 7})
+    check camel.hasMore
+    check camel.oldestTimestamp == 42
+    check camel.totalCount == 7
+    check eventHistoryFromJson(%*{"events": [], "has_more": true}).hasMore
+    check eventHistoryFromJson(%*{"events": [{"type": "log"},
+      {"type": "log"}]}).totalCount == 2
