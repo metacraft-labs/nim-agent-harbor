@@ -133,6 +133,8 @@ const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_native_deadlines"),
   AgentHarborTestSpec(stem: "test_native_stream_until"),
   AgentHarborTestSpec(stem: "test_real_server_ready", realServer: true),
+  AgentHarborTestSpec(stem: "test_real_server_stop", realServer: true,
+    git: true),
   AgentHarborTestSpec(stem: "test_nimcache_is_worktree_local", compiler: true),
 ]
 

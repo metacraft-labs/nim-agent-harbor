@@ -15,7 +15,7 @@
 when defined(js):
   {.error: "nim_agent_harbor/testing/real_server starts a process; it is native only".}
 
-import std/[monotimes, net, os, osproc, strtabs, strutils, tempfiles, times]
+import std/[monotimes, net, os, osproc, posix, strtabs, strutils, tempfiles, times]
 from std/httpclient import nil
 from std/httpcore import nil
 import nim_everywhere
@@ -92,10 +92,38 @@ proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
   # The caller only owns the server once this returns, so a server that fails
   # to start or come up is stopped and its directory removed here.
   try:
-    result.process = startProcess(binary, workingDir = root,
-      args = serverArgs(root),
-      env = env,
-      options = {poParentStreams})
+    # The server leads a process group (and on Linux a session) of its own,
+    # so `stop` can reach everything it starts (see there). On Linux that
+    # takes util-linux `setsid`: `poDaemon` sets no group there, because
+    # osproc honours it only on its posix_spawn path, which it does not use
+    # on Linux (Nim 2.2.4), so the server stayed in the test's own group.
+    # `setsid`, run as the child osproc forks (never a group leader), execs
+    # the server in place: same pid, a new session and group.
+    when defined(linux):
+      let setsidExe = findExe("setsid")
+      if setsidExe.len == 0:
+        raise newException(IOError, "the test server is started through " &
+          "util-linux `setsid`, which gives it a process group of its own " &
+          "on Linux, and `setsid` is not on PATH")
+      result.process = startProcess(setsidExe, workingDir = root,
+        args = @[binary] & serverArgs(root),
+        env = env,
+        options = {poParentStreams})
+    else:
+      result.process = startProcess(binary, workingDir = root,
+        args = serverArgs(root),
+        env = env,
+        options = {poParentStreams, poDaemon})
+    # The premise `stop` rests on: the server leads its group. Checked, not
+    # assumed, since an option that silently did nothing is what broke it.
+    let pid = Pid(result.process.processID)
+    let groupDeadline = getMonoTime() + initDuration(seconds = 10)
+    while getpgid(pid) != pid:
+      if not result.process.running or getMonoTime() > groupDeadline:
+        raise newException(IOError, "the test server (pid " & $pid &
+          ") does not lead a process group of its own (pgid " &
+          $getpgid(pid) & "), so `stop` could not reach what it starts")
+      sleep(10)
 
     # Monotonic, so a wall-clock step (NTP, suspend) cannot cut the wait short
     # or stretch it.
@@ -119,8 +147,41 @@ proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
     result.stop()
     raise
 
+proc groupAlive(pgid: Pid): bool =
+  ## Whether any process is still in the process group `pgid`.
+  kill(-pgid, 0) == 0 or errno == EPERM
+
+proc stopGroup(pgid: Pid) =
+  ## SIGTERM to every process in the group, then SIGKILL to whatever is still
+  ## there after 10 s, and back only once the group is empty.
+  if not groupAlive(pgid): return
+  discard kill(-pgid, SIGTERM)
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while groupAlive(pgid) and getMonoTime() < deadline:
+    sleep(50)
+  if groupAlive(pgid):
+    discard kill(-pgid, SIGKILL)
+    let killDeadline = getMonoTime() + initDuration(seconds = 10)
+    while groupAlive(pgid):
+      if getMonoTime() > killDeadline:
+        raise newException(OSError, "the test server's process group " & $pgid &
+          " did not exit within 10 s of SIGKILL")
+      sleep(50)
+
 proc stop*(server: RealServer) =
+  ## Stops the server AND everything it started, then removes its directory.
+  ##
+  ## The server runs work in child processes (`ah branch create` for a task,
+  ## among others) that outlive it: measured with `ah` 0.6.22 (2026-12-07), a
+  ## task's `ah branch create` was still running 4.5 s after the server had
+  ## exited and been reaped, its HOME this directory. Removing the directory
+  ## then raced its writes ("Directory not empty",
+  ## codetracer's test_ctf_m3_agent_harbor_tui), and the orphan ran on against
+  ## a directory that no longer existed. So the server leads its own process
+  ## group (`startServer` makes it so, and checks it), and the whole group is
+  ## stopped and gone before the directory is removed.
   if server.process != nil:
+    let pgid = Pid(server.process.processID)
     # A server that already exited has been reaped, and signalling it would
     # raise ESRCH and hide the failure that ended it.
     if server.process.running:
@@ -129,5 +190,7 @@ proc stop*(server: RealServer) =
       server.process.kill()
       discard server.process.waitForExit()
     server.process.close()
+    # What it started is still in its group, the server gone or not.
+    stopGroup(pgid)
   if server.root.len > 0:
     removeDir(server.root)
