@@ -58,10 +58,16 @@ proc serverBinary*(): string =
 proc mockAgentBinary*(): string =
   ## Agent Harbor's `mock-agent` (`cargo build -p mock-agent --bin
   ## mock-agent` in an agent-harbor checkout), named by `MOCK_AGENT_BIN` or
-  ## found on `PATH`; "" when there is none.
-  result = getEnv("MOCK_AGENT_BIN")
-  if result.len == 0:
-    result = findExe("mock-agent")
+  ## found on `PATH`; "" when there is none. A `MOCK_AGENT_BIN` that names a
+  ## file that does not exist, or one its owner cannot run, is none too: the
+  ## caller then reports mock-agent missing instead of starting a task that
+  ## fails later with no word about why. It is never replaced by a
+  ## `mock-agent` found on `PATH`, since the variable says which one to use.
+  let named = getEnv("MOCK_AGENT_BIN")
+  if named.len > 0:
+    return (if fileExists(named) and fpUserExec in getFilePermissions(named): named
+            else: "")
+  findExe("mock-agent")
 
 proc freePort*(): Port =
   ## A loopback port no one listens on at the moment of the call.

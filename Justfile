@@ -29,6 +29,7 @@ build-native:
     nim c --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c {{paths}} tests/test_real_server_stop.nim
+    nim c {{paths}} tests/test_mock_agent_binary.nim
     nim c {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 build-js:
@@ -59,6 +60,7 @@ test-native:
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c -r --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c -r {{paths}} tests/test_real_server_stop.nim
+    nim c -r {{paths}} tests/test_mock_agent_binary.nim
     nim c -r {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 test-js:
