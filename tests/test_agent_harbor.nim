@@ -494,6 +494,24 @@ suite "creating and prompting over the client":
         agent: defaultAgent(), sandbox: defaultSandbox()))
     check sent[].len == 1
 
+  test "a session with no sandbox setting is sent without a sandbox key":
+    # As in a task request, and as with labels: an unset sandbox has no key,
+    # so the session runs with the sandbox off. A set one is still sent.
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(201, """{"session_id":"s-1","status":"queued"}""", sent))
+    let created = client.createSession(CreateSessionRequest(
+      prompt: "first turn", agent: defaultAgent()))
+    check created.sessionId == "s-1"
+    check sent[].len == 1
+    let body = parseJson(sent[][0].body)
+    check not body.hasKey("sandbox")
+    check body["prompt"].getStr() == "first turn"
+    check body["agent"]["type"].getStr() == "acp"
+    discard client.createSession(CreateSessionRequest(prompt: "first turn",
+      agent: defaultAgent(), sandbox: defaultSandbox()))
+    check parseJson(sent[][1].body)["sandbox"] == %*{"mode": "dynamic", "debug": true}
+
   test "a prompt's text blocks are joined by newlines, and only text is sent":
     let sent = new seq[HttpRequest]
     let client = newHarborClient("http://harbor.test",

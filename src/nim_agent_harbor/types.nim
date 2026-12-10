@@ -354,11 +354,13 @@ proc taskToJson*(req: CreateTaskRequest): JsonNode =
 
 proc sessionToJson*(req: CreateSessionRequest): JsonNode =
   ## Reuse the canonical agent/sandbox wire encoding without creating a task.
+  ## As there, an unset sandbox has no key: the sandbox stays off.
   let common = taskToJson(CreateTaskRequest(agents: @[req.agent],
     sandbox: req.sandbox, output: req.output))
   result = %*{"prompt": req.prompt, "workspace_path": req.workspacePath,
-    "agent": common["agents"][0], "output": common["output"],
-    "sandbox": common{"sandbox"}}
+    "agent": common["agents"][0], "output": common["output"]}
+  if common.hasKey("sandbox"):
+    result["sandbox"] = common["sandbox"]
   if not req.labels.isNil:
     result["labels"] = req.labels.copy()
 
