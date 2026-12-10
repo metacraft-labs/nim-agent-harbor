@@ -221,3 +221,118 @@ suite "session action outcomes":
   test "a 2xx body that is not JSON is an error, not an accepted outcome":
     expect HarborError:
       discard actionOutcomeOf(response(200, "<html>"), "answer")
+
+proc refusalOf(status: int; body: string): ref HarborActionRefused =
+  ## The refusal `actionOutcomeOf` raises for this answer, or nil.
+  try:
+    discard actionOutcomeOf(response(status, body), "answer")
+  except HarborActionRefused as refused:
+    return refused
+
+suite "session action ids and payloads":
+  test "every id is one path segment, a space encoded as %20":
+    let c = client()
+    check c.stopSessionRequest("a b").url == base & "/api/v1/sessions/a%20b/stop"
+    check c.answerQuestionRequest("s1", "q/1", textAnswer("x")).url ==
+      base & "/api/v1/sessions/s1/feedback/q%2F1/respond"
+    check c.answerTaskFeedbackRequest("t/1", "f/2", textAnswer("x")).url ==
+      base & "/api/v1/tasks/t%2F1/feedback/f%2F2/respond"
+    check c.approvalVerdictRequest("a/1", approve = true).url ==
+      base & "/api/v1/approval-requests/a%2F1/decision"
+
+  test "any integer id, a negative one too, names a feedback request":
+    check client().answerQuestionRequest("s1", "-5", optionsAnswer(@["a"])).bodyOf ==
+      %*{"response": {"selectedOptions": ["a"]}}
+
+  test "a comment travels beside a task's feedback answer":
+    check client().answerTaskFeedbackRequest("t1", "42", textAnswer("yes"),
+      comment = "checked").bodyOf ==
+      %*{"response": {"text": "yes"}, "comment": "checked"}
+
+  test "a refusal for the rest of the session is deny-persist":
+    check client().decideApprovalRequest("s1", "9", akSudo, avDenyForSession).bodyOf ==
+      %*{"decision": {"action": "deny-persist", "scope": "session"}}
+
+  test "a blank reason is no reason for a rejection":
+    expect HarborError:
+      discard client().approvalVerdictRequest("12", approve = false, reason = "  ")
+
+suite "reading a refusal":
+  test "a problem document gives its type and title":
+    let refused = refusalOf(422,
+      """{"type":"https://harbor.test/problems/invalid","title":"Invalid answer"}""")
+    check refused != nil
+    check refused.reason == "https://harbor.test/problems/invalid"
+    check refused.detail == "Invalid answer"
+
+  test "an empty reason or message gives way to the next one":
+    let refused = refusalOf(400,
+      """{"reason":"","code":"bad_request","message":"","detail":"empty"}""")
+    check refused.reason == "bad_request"
+    check refused.detail == "empty"
+
+  test "an error body that is JSON but not an object is the message":
+    let refused = refusalOf(500, "[1,2]")
+    check refused.reason == ""
+    check refused.detail == "[1,2]"
+
+  test "the message is trimmed, and the error names the status and reason":
+    check refusalOf(500, "  boom \n").detail == "boom"
+    let refused = refusalOf(200,
+      """{"accepted":false,"code":"busy","message":"try later"}""")
+    check refused.reason == "busy"
+    check "HTTP 200" in refused.msg
+    check "busy" in refused.msg
+
+  test "a blank 2xx body is an accepted outcome":
+    check actionOutcomeOf(response(200, " \n"), "stop") == newJObject()
+
+  test "a 2xx answer that is JSON but not an object is an error":
+    for body in ["[]", "\"ok\""]:
+      try:
+        discard actionOutcomeOf(response(200, body), "answer")
+        fail()
+      except HarborActionRefused:
+        fail()
+      except HarborError:
+        discard
+
+  test "only a boolean accepted: false is a refusal":
+    check actionOutcomeOf(response(200, """{"accepted":"false"}"""),
+      "answer")["accepted"].getStr() == "false"
+
+suite "sending session actions":
+  test "each write sends the request its builder builds":
+    var sent: seq[HttpRequest] = @[]
+    let c = newHarborClient(base, proc(request: HttpRequest): HttpResponse =
+      sent.add request
+      response(200, """{"accepted":true}"""), HarborAuth(kind: akApiKey, token: "k"))
+    c.promptSession("s1", "next", operationId = "op-1")
+    c.answerQuestion("s1", "q", textAnswer("yes"), comment = "checked")
+    c.answerTaskFeedback("t1", "42", confirmAnswer(true), comment = "ok")
+    c.decideApproval("s1", "7", akSudo, avAllow, credential = "pw")
+    c.sendApprovalVerdict("12", approve = true, reason = "fine", editedText = "v2")
+    c.pauseSession("s1")
+    c.resumeSession("s1")
+    c.stopSession("s1")
+    c.markViewing("s1")
+    let built = [c.promptSessionRequest("s1", "next", operationId = "op-1"),
+      c.answerQuestionRequest("s1", "q", textAnswer("yes"), comment = "checked"),
+      c.answerTaskFeedbackRequest("t1", "42", confirmAnswer(true), comment = "ok"),
+      c.decideApprovalRequest("s1", "7", akSudo, avAllow, credential = "pw"),
+      c.approvalVerdictRequest("12", approve = true, reason = "fine",
+        editedText = "v2"),
+      c.pauseSessionRequest("s1"), c.resumeSessionRequest("s1"),
+      c.stopSessionRequest("s1"), c.markViewingRequest("s1")]
+    check sent.len == built.len
+    for i, request in built:
+      check sent[i].httpMethod == request.httpMethod
+      check sent[i].url == request.url
+      check sent[i].body == request.body
+      check sent[i].headers == request.headers
+
+  test "a refused viewing heartbeat raises":
+    let c = newHarborClient(base, proc(request: HttpRequest): HttpResponse =
+      response(404, "no such session"))
+    expect HarborActionRefused:
+      c.markViewing("s1")
