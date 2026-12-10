@@ -245,3 +245,22 @@ suite "the inbox's requests, for a caller with its own transport":
     let client = newHarborClient(base, Recorder().serving(emptyBody))
     expect HarborError: discard client.inboxRequest(InboxQuery(cursor: "no spaces"))
     expect HarborError: discard client.moveInboxCursorRequest("no spaces", cursorMove(icNext))
+
+suite "the inbox stream over a streaming transport":
+  test "a streaming transport, when set, carries the inbox stream":
+    let recorder = Recorder()
+    var client = newHarborClient(base, recorder.serving(eventsFeed))
+    var streamed: seq[HttpRequest] = @[]
+    client.frameStreamTransport = proc(req: HttpRequest; onFrame: HarborFrameCallback) =
+      streamed.add req
+      for frame in parseSseFrames(eventsFeed):
+        if not onFrame(frame): return
+    var seen = 0
+    client.followInbox(proc(frame: SseFrame): bool =
+      inc seen
+      true, lastEventId = "e:1")
+    check recorder.requests.len == 0
+    check streamed.len == 1
+    check streamed[0].url == base & "/api/v1/inbox/events"
+    check streamed[0].headerValue("Last-Event-ID") == "e:1"
+    check seen == 4

@@ -305,3 +305,47 @@ suite "the requests, for a caller with its own transport":
     check built.url == recorder.requests[0].url
     check built.headers == recorder.requests[0].headers
     check client.lifecycleRequest().url == base & "/api/v1/session-lifecycle/events"
+
+suite "event-stream and listing edge cases":
+  test "an id holding NUL is ignored, as the format says":
+    let frames = parseSseFrames("id: a\0b\ndata: x\n\n")
+    check frames.len == 1
+    check frames[0].id == ""
+
+  test "an event name does not carry into the next event":
+    let frames = parseSseFrames("event: lifecycle\ndata: 1\n\ndata: 2\n\n")
+    check frames.len == 2
+    check frames[0].event == "lifecycle"
+    check frames[1].event == "message"
+
+  test "a status filter is URL-encoded":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(
+      proc(req: HttpRequest): HttpResponse = ok(sessionsEmptyBody)))
+    discard client.listSessions(SessionListQuery(status: "a b&c"))
+    check recorder.requests[0].url == base & "/api/v1/sessions?status=a%20b%26c"
+
+  test "listing every session asks for the page size it is given":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(
+      proc(req: HttpRequest): HttpResponse = ok(sessionsEmptyBody)))
+    discard client.listAllSessions(perPage = 25)
+    check recorder.requests[0].url == base & "/api/v1/sessions?page=1&perPage=25"
+
+  test "an empty page that names a next page raises instead of looping":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(
+      proc(req: HttpRequest): HttpResponse =
+        ok($(%*{"items": [], "total": 9, "nextPage": 2}))))
+    expect HarborError:
+      discard client.listAllSessions()
+    check recorder.requests.len == 1
+
+  test "nextPage: empty is the last page, a page that is not a number raises":
+    check sessionListPageFromJson(%*{"items": [], "nextPage": ""}).nextPage == 0
+    expect HarborError:
+      discard sessionListPageFromJson(%*{"items": [],
+        "nextPage": "/api/v1/sessions?page=next"})
+
+  test "a page without a total counts its items":
+    check sessionListPageFromJson(%*{"items": [{"id": "a"}, {"id": "b"}]}).total == 2

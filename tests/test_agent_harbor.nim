@@ -452,3 +452,62 @@ suite "the wire shapes of requests and answers":
     check eventHistoryFromJson(%*{"events": [], "has_more": true}).hasMore
     check eventHistoryFromJson(%*{"events": [{"type": "log"},
       {"type": "log"}]}).totalCount == 2
+
+proc answering(status: int; body: string; sent: ref seq[HttpRequest]): HttpTransport =
+  ## A transport that records each request in `sent` and answers `status`
+  ## with `body`.
+  result = proc(req: HttpRequest): HttpResponse =
+    sent[].add req
+    HttpResponse(status: status, body: body)
+
+suite "creating and prompting over the client":
+  test "a task refused with a status outside 2xx raises":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(300, """{"task_id":"t"}""", sent))
+    expect HarborError:
+      discard client.createTask(CreateTaskRequest(prompt: "p", labels: newJObject()))
+
+  test "a standalone session is created on the sessions route":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test/",
+      answering(201, """{"session_id":"s-1","status":"queued"}""", sent))
+    let created = client.createSession(CreateSessionRequest(prompt: "first turn",
+      agent: defaultAgent(), sandbox: defaultSandbox()))
+    check created.sessionId == "s-1"
+    check created.status == "queued"
+    check sent[].len == 1
+    check sent[][0].httpMethod == hmPost
+    check sent[][0].url == "http://harbor.test/api/v1/sessions"
+    check parseJson(sent[][0].body)["prompt"].getStr() == "first turn"
+
+  test "a session without a prompt is refused before it is sent, and a refusal raises":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(400, """{"session_id":"s-1"}""", sent))
+    expect HarborError:
+      discard client.createSession(CreateSessionRequest(prompt: " \n",
+        agent: defaultAgent(), sandbox: defaultSandbox()))
+    check sent[].len == 0
+    expect HarborError:
+      discard client.createSession(CreateSessionRequest(prompt: "p",
+        agent: defaultAgent(), sandbox: defaultSandbox()))
+    check sent[].len == 1
+
+  test "a prompt's text blocks are joined by newlines, and only text is sent":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(202, """{"sessionId":"s-1","accepted":true}""", sent))
+    discard client.sendPrompt("s-1", @[harborTextBlock("one"), harborTextBlock("two")])
+    check sent[][0].url == "http://harbor.test/api/v1/sessions/s-1/prompt"
+    check parseJson(sent[][0].body) == %*{"prompt": "one\ntwo"}
+    expect HarborError:
+      discard client.sendPrompt("s-1", @[harborImageBlock("file:///shot.png")])
+    check sent[].len == 1
+
+  test "a refused prompt raises even when its body reads as an answer":
+    let sent = new seq[HttpRequest]
+    let client = newHarborClient("http://harbor.test",
+      answering(500, """{"sessionId":"s-1","accepted":true}""", sent))
+    expect HarborError:
+      discard client.sendPrompt("s-1", @[harborTextBlock("continue")])
