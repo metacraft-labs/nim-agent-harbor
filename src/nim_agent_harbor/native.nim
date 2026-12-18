@@ -172,7 +172,6 @@ proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
       let resp = await request
       var pending = ""
       var reader = initSseReader()
-      var frame: SseFrame
       try:
         if int(resp.code) < 200 or int(resp.code) >= 300:
           raise newException(HarborError, "Harbor event stream refused (HTTP " &
@@ -195,13 +194,9 @@ proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
           pendingRead = nil
           if not available:
             raise newException(HarborError, "Harbor event stream closed by the server")
-          pending.add chunk
-          while true:
-            let eol = pending.find('\n')
-            if eol < 0: break
-            let line = pending[0 ..< eol]
-            pending = pending[eol + 1 .. ^1]
-            if reader.feedLine(line, frame) and not onFrame(frame): return
+          # Lines by index, the consumed prefix cut once per chunk
+          # (`feedChunk`); a cut per line re-copied the chunk per line.
+          if not reader.feedChunk(pending, chunk, onFrame): return
       finally:
         await stopReader(resp)
     waitFor consume()

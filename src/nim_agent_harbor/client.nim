@@ -319,6 +319,38 @@ proc feedLine*(reader: var SseReader; line: string; frame: var SseFrame): bool =
   else:
     discard
 
+proc feedChunk*(reader: var SseReader; pending: var string; chunk: string;
+                onFrame: proc(frame: SseFrame): bool): bool =
+  ## Feeds one chunk of a streamed body. `pending` is the caller's buffer
+  ## for the line a chunk ends in the middle of: it starts empty and is
+  ## passed back with every chunk of the stream. Each complete line is fed
+  ## to `reader` in order, and every event it completes goes to `onFrame`.
+  ## When `onFrame` returns false no later line is fed and the result is
+  ## false (the caller stops the stream); otherwise it is true.
+  ##
+  ## The cost is linear in the chunk and the carried tail. Lines are found by
+  ## index, and the consumed prefix is cut from `pending` once, at the end.
+  ## Cutting it after every line, as both stream readers used to, re-copied
+  ## the rest of the buffer per line. A session's history arrives as one
+  ## chunk of thousands of lines, so a window's main process spent minutes
+  ## on it.
+  pending.add chunk
+  result = true
+  var start = 0
+  var frame: SseFrame
+  while true:
+    let eol = pending.find('\n', start)
+    if eol < 0: break
+    let line = pending[start ..< eol]  # copies this line only
+    start = eol + 1
+    if reader.feedLine(line, frame):
+      if not onFrame(frame):
+        result = false
+        break
+      frame = SseFrame()
+  if start > 0:
+    pending = pending[start .. ^1]
+
 proc parseSseFrames*(text: string): seq[SseFrame] =
   ## The events of a whole event-stream body. A last block that is not ended
   ## by a blank line is incomplete and yields nothing, as the format says.
