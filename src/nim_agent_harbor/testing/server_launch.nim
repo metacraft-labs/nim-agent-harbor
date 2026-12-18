@@ -7,7 +7,7 @@
 ## imports it. Pure: native and JavaScript.
 
 import std/[json, strutils]
-import nim_agent_harbor/types
+import nim_agent_harbor/[discovery, types]
 
 const
   ServerHost* = "127.0.0.1"
@@ -42,13 +42,23 @@ proc serverArgs*(root: string): seq[string] =
     "--task-manager-sock", root & "/tm.sock",
     "--acp-agent-cmd", "true"]
 
+proc serverReadyFileFor*(os: DaemonHostOs; root: string): string =
+  ## The file whose existence says the server's daemon has finished starting,
+  ## on `os`: its PID file, which `ah server start` publishes when its
+  ## startup is complete ("daemon startup complete; PID file published"),
+  ## after its REST listener already answers `/healthz`. It is written where
+  ## the local daemon's discovery looks (`daemonPidFilePathFor`), resolved in
+  ## the server's own environment (`serverEnv`): `$XDG_STATE_HOME` on Linux,
+  ## `$HOME/Library/Application Support` on macOS, both under `root`.
+  let env = serverEnv(root, "", "", 0)
+  daemonPidFilePathFor(os, proc(name: string): string =
+    for (key, value) in env:
+      if key == name: return value
+    "")
+
 proc serverReadyFile*(root: string): string =
-  ## The file whose existence says the server's daemon has finished starting:
-  ## its PID file, which `ah server start` publishes when its startup is
-  ## complete ("daemon startup complete; PID file published"), after its REST
-  ## listener already answers `/healthz`. Under `root`'s isolated state
-  ## directory (`serverEnv`).
-  root & "/xdg_state_home/agent-harbor/server.pid"
+  ## `serverReadyFileFor` on the OS this process runs on.
+  serverReadyFileFor(thisHostOs(), root)
 
 proc serverBaseUrl*(port: int): string =
   "http://" & ServerHost & ":" & $port
