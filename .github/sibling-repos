@@ -31,4 +31,4 @@
 # Must equal the revision repro.lock records for nim-everywhere: the engine
 # refuses a producer whose checkout differs from the consumer lock ("source
 # revision mismatch"). Move it together with the lock, never on its own.
-nim-everywhere=f018a79dcf1745fb80d61be9ecfecd53f4ca680b  # nim-everywhere@agents, as locked
+nim-everywhere=749e9470f2477ef5a6255a3fc155342062067295  # nim-everywhere@agents, as locked
