@@ -232,10 +232,9 @@ proc readEventHistoryJson*(client: HarborClient; sessionId: string;
   ## `total_count`, `has_more` and `oldest_timestamp`. For a reader that folds
   ## the events as sent, with every field the typed `readEventHistory` drops.
   ##
-  ## The history counts every event of the session, the first included; that
-  ## event is the one the session's stream (`followSessionEvents`) sends
-  ## without an id, so the event at position p, oldest first, is the stream's
-  ## frame of id p - 1 (measured against a running server, 2026-11-27).
+  ## The history counts every event of the session, the first included. The
+  ## stream's (`followSessionEvents`) ids are in the same order, but they are
+  ## not positions a reader may compute with: see there.
   eventHistoryJsonOf(client.transport.request(
     client.eventHistoryRequest(sessionId, limit, before)))
 
@@ -494,12 +493,17 @@ proc followSessionEvents*(client: HarborClient; sessionId: string;
   ## `session`, the event's JSON in `data`) to `onFrame` until it returns
   ## false. Opened with no `after`, the server replays the whole session and
   ## then follows it live; with `after`, the last id the caller applied, sent
-  ## as `Last-Event-ID`, it resends that event and then sends the ones after
-  ## it. Each event has a sequential id from 1, except the first frame of a
-  ## connection, which carries none: the session's first event on a replay
-  ## from the start, the resent event `after` on a resume (measured against a
-  ## running server, 2026-11-27). Unlike `streamSessionEvents`, the frames
-  ## are not parsed into typed events.
+  ## as `Last-Event-ID`, it sends the events after it.
+  ##
+  ## An event's frame carries its id, ascending by one. A frame without an id
+  ## is no place to resume from, and there are two kinds. `prevented_halts`
+  ## is a running total that the session's history does not hold: `ah` 0.6.28
+  ## sends it after the last event of an ended session (measured 2026-12-24
+  ## on a private server), so a reader that counts frames against the
+  ## history's `total_count` must leave it out. And an earlier server could
+  ## send a connection's first event without its id, the event `after` once
+  ## more on a resume. Unlike `streamSessionEvents`, the frames are not
+  ## parsed into typed events.
   let request = client.sessionEventsRequest(sessionId, after)
   if client.frameStreamTransport != nil:
     client.frameStreamTransport(request, onFrame)

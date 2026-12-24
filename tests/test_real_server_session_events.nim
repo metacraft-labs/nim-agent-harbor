@@ -10,25 +10,27 @@
 ## - the stream opened without a cursor replays the whole history, frame by
 ##   frame the history's events oldest first (the same type and timestamp),
 ##   and the history counts exactly those (`total_count`);
-## - only a connection's first frame may lack an id, and the ids after it
-##   are consecutive;
+## - of the history's events only a connection's first may lack an id, and
+##   the ids after it are consecutive;
+## - a frame after the last event of an ended session has no id and is not in
+##   the history, so it is neither counted nor resumed from;
 ## - a page (`limit`) holds the newest events and says there are more;
 ## - resuming the stream after an id sends, as its first frame with an id,
 ##   the event after that id, never one before it.
 ##
 ## What a reader may rely on is only that: it counts the replay against the
 ## history's `total_count` and drops a frame without an id on a resume. The
-## ids themselves are not positions: measured 2026-11-27, a session of the
-## operator's running daemon starts with an event that has no id (so its
-## event at position p is id p - 1) and resends the cursor's event without
-## an id on a resume, while a fresh server's probe session numbers its events
-## from 1 and resends nothing. This test runs on the fresh server; the
-## server's API description says neither.
+## ids themselves are not positions to compute with. Measured 2026-12-24 with
+## `ah` 0.6.28 on a private server: a probe session's events are numbered
+## from 1, a resume resends nothing, and after the last event comes one frame
+## without an id, `prevented_halts`, which the history does not hold. An
+## earlier server could leave a connection's first event without an id, so
+## the test allows that.
 ##
 ## When no `ah` binary is available the test is skipped with the reason
 ## printed, so hosts without Agent Harbor stay green. Native only.
 
-import std/[json, os, osproc, strutils]
+import std/[json, os, osproc, strutils, times]
 import unittest
 import nim_agent_harbor
 import nim_agent_harbor/testing/real_server
@@ -167,3 +169,22 @@ suite "real ah-rest-server session event history and stream":
       if firstWithId >= 0:
         check resumed[firstWithId].id == replay[^1].id
         check key(parseJson(resumed[firstWithId].data)) == key(oldestFirst[^1])
+
+      # What follows the last event, for a second: nothing, or frames that
+      # name no id and that the history does not hold.
+      var known: seq[string] = @[]
+      for event in oldestFirst: known.add key(event)
+      var trailing = server.liveClient(apiKeyAuth(apiKey))
+      trailing.frameStreamTransport = nativeHarborFrameStream(
+        timeoutMs = 20_000, untilEpochMs = int64(epochTime() * 1000) + 1_000)
+      var extra: seq[string] = @[]
+      trailing.followSessionEvents(sessionId, proc(frame: SseFrame): bool =
+        if frame.id.len == 0:
+          let event = parseJson(frame.data)
+          if key(event) notin known: extra.add event{"type"}.getStr()
+        else:
+          check key(parseJson(frame.data)) in known
+        true)
+      echo "frames after the last event: ", extra
+      for kind in extra: check kind == "prevented_halts"
+      check client.readEventHistoryJson(sessionId)["total_count"].getInt() == total
