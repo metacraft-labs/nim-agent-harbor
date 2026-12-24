@@ -12,6 +12,8 @@
 ##   session created while it is open arrives as `session_created` and then
 ##   its later frames, each with an `<epoch>-<seq>` cursor;
 ## - the listing then holds that session;
+## - a listing of more than one page: the first page is read although it names
+##   a next one, and following the pages gives every session once;
 ## - resuming from the first cursor replays exactly the later frames and ends
 ##   with `caught_up`, whose `replayed` counts them;
 ## - negative controls: a cursor from another epoch yields `resync`
@@ -20,7 +22,7 @@
 ## When no `ah` binary is available the test is skipped with the reason
 ## printed, so hosts without Agent Harbor stay green. Native only.
 
-import std/[json, os, osproc, strutils]
+import std/[algorithm, json, os, osproc, sequtils, strutils]
 import unittest
 import nim_everywhere
 import nim_agent_harbor
@@ -141,3 +143,21 @@ suite "real ah-rest-server session list and lifecycle feed":
       let malformed = client.firstFrame("not-a-cursor")
       check malformed.event == "resync"
       check parseJson(malformed.data)["reason"].getStr() == "invalid_cursor"
+
+      # More than one page, last: the sessions made here would add frames to
+      # the replays above.
+      var ids = @[sessionId]
+      for i in 1 .. 2:
+        ids.add creator.createTask(
+          probeTask(repoDir, "fleet probe " & $i)).sessionIds
+      var first = client.listSessions(SessionListQuery(page: 1, perPage: 1))
+      for _ in 0 ..< 40:
+        if first.total == ids.len: break
+        sleep(250)
+        first = client.listSessions(SessionListQuery(page: 1, perPage: 1))
+      check first.total == 3
+      check first.items.len == 1
+      for perPage in [1, 2, 200]:
+        checkpoint "perPage " & $perPage
+        check client.listAllSessions(perPage = perPage).mapIt(
+          it["id"].getStr()).sorted == ids.sorted

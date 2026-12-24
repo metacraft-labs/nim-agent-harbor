@@ -1,7 +1,10 @@
-import std/[json, strutils]
+import std/[json, sequtils, strutils]
 
 type
   HarborError* = object of CatchableError
+  HarborListingError* = object of HarborError
+    ## Listing every session stopped before the last page.
+    items*: seq[JsonNode]  ## the sessions of the pages that were read
   HarborContentBlockKind* = enum
     hcbText = "text"
     hcbImage = "image"
@@ -183,7 +186,14 @@ type
     ## server sent it; nim-agents reads the rows into its fleet records.
     items*: seq[JsonNode]
     total*: int
-    nextPage*: int  ## 0 when the server names no next page
+    nextPage*: int
+      ## The next page's number, 0 when the server gives none. A server that
+      ## pages by cursor gives none: ask `hasNextPage`, not this.
+    nextPath*: string
+      ## The next page's path as the server gave it, "" when it gave none.
+    nextPageError*: string
+      ## Why the server's `nextPage` cannot be used, "" when it can or when
+      ## this is the last page. The page's own sessions are whole either way.
 
 proc apiKeyAuth*(token: string): HarborAuth =
   HarborAuth(kind: akApiKey, token: token)
@@ -509,31 +519,51 @@ proc eventHistoryFromJson*(node: JsonNode): EventHistoryResponse =
   result.totalCount = historyNode{"total_count"}.wireInt(
     historyNode{"totalCount"}.wireInt(result.events.len))
 
-proc nextPageNumber(node: JsonNode): int =
-  ## The page `nextPage` names. A server sends the next page's path
-  ## (`/api/v1/sessions?page=2&perPage=50`, measured 2026-11-27); a number
-  ## is read as one. Absent, null or "" is no next page (0). A path that
-  ## names no `page` raises, so a changed paging scheme is never read as
-  ## the last page.
-  if node.isNil or node.kind == JNull: return 0
-  if node.kind == JInt: return node.wireInt(0)
-  if node.kind != JString:
-    raise newException(HarborError, "Harbor session list nextPage is neither a path nor a number")
-  let path = node.getStr()
-  if path.len == 0: return 0
-  let q = path.find('?')
-  if q >= 0:
-    for part in path[q + 1 .. ^1].split('&'):
+const sessionListPath = "/api/v1/sessions"
+
+proc readNextPage(page: var SessionListPage; node: JsonNode) =
+  ## Reads `nextPage` into the page. A server names the next page by its
+  ## path (`/api/v1/sessions?after=<opaque value>&perPage=50`, measured
+  ## 2026-12-24 with `ah` 0.6.28 on a private server; servers before 0.6.18
+  ## wrote `page=2` instead), and a number is read as one. Absent, null or
+  ## "" is no next page.
+  ##
+  ## Only a path of the session list itself is taken: a value that names a
+  ## scheme, a host or a port, or another path, would send the caller's
+  ## credentials elsewhere. What cannot be used is told in `nextPageError`
+  ## and does not cost the caller this page's sessions.
+  if node.isNil or node.kind == JNull: return
+  case node.kind
+  of JInt:
+    page.nextPage = node.wireInt(0)
+    if page.nextPage < 0:
+      page.nextPage = 0
+      page.nextPageError = "Harbor session list nextPage is a negative number"
+  of JString:
+    let path = node.getStr()
+    if path.len == 0: return
+    if not path.startsWith(sessionListPath & "?") or
+        path.anyIt(it <= ' ' or it in {'\\', '#', '\x7f'}):
+      page.nextPageError =
+        "Harbor session list nextPage is not a path of the session list"
+      return
+    page.nextPath = path
+    for part in path[sessionListPath.len + 1 .. ^1].split('&'):
       if part.startsWith("page="):
-        try:
-          return parseInt(part[5 .. ^1])
-        except ValueError:
-          break
-  raise newException(HarborError, "Harbor session list nextPage names no page: " & path)
+        try: page.nextPage = max(0, parseInt(part[5 .. ^1]))
+        except ValueError: discard     # the path is followed as it is
+  else:
+    page.nextPageError =
+      "Harbor session list nextPage is neither a path nor a number"
+
+proc hasNextPage*(page: SessionListPage): bool =
+  ## Whether the server names a page after this one that can be asked for.
+  page.nextPath.len > 0 or page.nextPage > 0
 
 proc sessionListPageFromJson*(node: JsonNode): SessionListPage =
   ## Reads a `GET /api/v1/sessions` body. `nextPage` is the next page's path
-  ## or number; absent or null when this is the last page. A body that is
+  ## or number; absent or null when this is the last page. One that cannot be
+  ## used is told in `nextPageError`, and the sessions are still returned. A body that is
   ## not an object with an `items` array raises `HarborError`, so a changed
   ## response is never read as an empty fleet.
   if node.isNil or node.kind != JObject or node{"items"}.isNil or
@@ -543,4 +573,4 @@ proc sessionListPageFromJson*(node: JsonNode): SessionListPage =
   for item in node["items"].items:
     result.items.add item
   result.total = node{"total"}.wireInt(result.items.len)
-  result.nextPage = nextPageNumber(node{"nextPage"})
+  result.readNextPage(node{"nextPage"})

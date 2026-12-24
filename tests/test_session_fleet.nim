@@ -151,41 +151,84 @@ suite "listing sessions":
     check recorder.requests[0].url == base & "/api/v1/sessions?page=1&perPage=200"
     check recorder.requests[1].url == base & "/api/v1/sessions?page=2&perPage=200"
 
-  test "nextPage as the server sends it, a path, is followed":
-    # The shape of a real ah server's page (ah 0.6.17-dev, 2026-11-27):
-    # `nextPage` is the next page's path, not its number.
-    let recorder = Recorder()
-    let client = newHarborClient(base, recorder.answering(
-      proc(req: HttpRequest): HttpResponse =
-        if "page=1&" in req.url:
-          ok($(%*{"items": [{"id": "a"}], "total": 3,
-                  "nextPage": "/api/v1/sessions?page=2&perPage=200"}))
-        elif "page=2&" in req.url:
-          ok($(%*{"items": [{"id": "b"}], "total": 3,
-                  "nextPage": "/api/v1/sessions?status=completed&page=3&perPage=200"}))
-        else:
-          ok($(%*{"items": [{"id": "c"}], "total": 3}))))
-    let ids = client.listAllSessions().mapIt(it["id"].getStr())
-    check ids == @["a", "b", "c"]
-    check recorder.requests.len == 3
-    check recorder.requests[2].url == base & "/api/v1/sessions?page=3&perPage=200"
-    check sessionListPageFromJson(%*{"items": [], "total": 0,
-      "nextPage": "/api/v1/sessions?perPage=50&page=7"}).nextPage == 7
+  test "a nextPage path is followed as the server gave it":
+    # The two shapes real servers send: a cursor (ah 0.6.28, 2026-12-24),
+    # and a page number (before ah 0.6.18).
+    for (second, third) in [
+        ("/api/v1/sessions?after=b3BhcXVlLTE&perPage=200",
+         "/api/v1/sessions?status=completed&after=b3BhcXVlLTI&perPage=200"),
+        ("/api/v1/sessions?page=2&perPage=200",
+         "/api/v1/sessions?status=completed&page=3&perPage=200")]:
+      let recorder = Recorder()
+      let client = newHarborClient(base, recorder.answering(
+        proc(req: HttpRequest): HttpResponse =
+          if req.url == base & second:
+            ok($(%*{"items": [{"id": "b"}], "total": 3, "nextPage": third}))
+          elif req.url == base & third:
+            ok($(%*{"items": [{"id": "c"}], "total": 3}))
+          else:
+            ok($(%*{"items": [{"id": "a"}], "total": 3, "nextPage": second}))),
+        apiKeyAuth("k"))
+      check client.listAllSessions().mapIt(it["id"].getStr()) == @["a", "b", "c"]
+      check recorder.requests.mapIt(it.url) == @[
+        base & "/api/v1/sessions?page=1&perPage=200", base & second, base & third]
+      for request in recorder.requests:
+        check request.headerValue("Authorization") == "ApiKey k"
 
-  test "a nextPage path naming no page raises rather than reading as the last page":
+  test "a page is whole even when its nextPage cannot be used":
+    for next in [%"http://127.0.0.1:18081/api/v1/sessions?after=x",
+                 %"https://other.example/api/v1/sessions?after=x",
+                 %"//other.example/api/v1/sessions?after=x",
+                 %"/\\other.example/api/v1/sessions?after=x",
+                 %":9/api/v1/sessions?after=x",
+                 %"@other.example/api/v1/sessions?after=x",
+                 %"/api/v1/sessions/../secrets?after=x",
+                 %"/api/v1/sessionsx?after=x",
+                 %"/api/v1/sessions?after=x\r\nX-Injected: 1",
+                 %"/api/v1/sessions?after=x y",
+                 %(-1), %true, %*{"after": "x"}]:
+      checkpoint $next
+      let recorder = Recorder()
+      let client = newHarborClient(base, recorder.answering(
+        proc(req: HttpRequest): HttpResponse =
+          ok($(%*{"items": [{"id": "a"}], "total": 2, "nextPage": next}))))
+      let page = client.listSessions()
+      check page.items.mapIt(it["id"].getStr()) == @["a"]
+      check page.total == 2
+      check not page.hasNextPage
+      check page.nextPageError.len > 0
+      # Listing every session says that it is incomplete, keeps what it
+      # read, and asks nobody for the page it was sent to.
+      recorder.requests = @[]
+      try:
+        discard client.listAllSessions()
+        check false
+      except HarborListingError as error:
+        check error.items.mapIt(it["id"].getStr()) == @["a"]
+      check recorder.requests.len == 1
+
+  test "a later page that fails keeps the sessions read before it":
     let client = newHarborClient(base, Recorder().answering(
       proc(req: HttpRequest): HttpResponse =
-        ok($(%*{"items": [{"id": "a"}], "total": 2,
-                "nextPage": "/api/v1/sessions?cursor=opaque"}))))
-    expect HarborError:
+        if "after=" in req.url: HttpResponse(status: 503, body: "busy")
+        else: ok($(%*{"items": [{"id": "a"}], "total": 2,
+                      "nextPage": "/api/v1/sessions?after=x&perPage=200"}))))
+    try:
       discard client.listAllSessions()
+      check false
+    except HarborListingError as error:
+      check "503" in error.msg
+      check error.items.mapIt(it["id"].getStr()) == @["a"]
 
   test "a nextPage that does not advance raises instead of looping":
-    let client = newHarborClient(base, Recorder().answering(
-      proc(req: HttpRequest): HttpResponse =
-        ok($(%*{"items": [{"id": "a"}], "total": 9, "nextPage": 1}))))
-    expect HarborError:
-      discard client.listAllSessions()
+    for next in [%1, %"/api/v1/sessions?after=same&perPage=200"]:
+      let recorder = Recorder()
+      let client = newHarborClient(base, recorder.answering(
+        proc(req: HttpRequest): HttpResponse =
+          ok($(%*{"items": [{"id": "a"}], "total": 9, "nextPage": next}))))
+      expect HarborError:
+        discard client.listAllSessions()
+      check recorder.requests.len <= 2
 
 suite "following the lifecycle feed":
   test "a cursor resumes through ?after= and the replay ends with caught_up":
@@ -341,11 +384,16 @@ suite "event-stream and listing edge cases":
       discard client.listAllSessions()
     check recorder.requests.len == 1
 
-  test "nextPage: empty is the last page, a page that is not a number raises":
-    check sessionListPageFromJson(%*{"items": [], "nextPage": ""}).nextPage == 0
-    expect HarborError:
-      discard sessionListPageFromJson(%*{"items": [],
-        "nextPage": "/api/v1/sessions?page=next"})
+  test "nextPage: empty is the last page, and a path need not name a number":
+    let last = sessionListPageFromJson(%*{"items": [], "nextPage": ""})
+    check not last.hasNextPage
+    check last.nextPageError == ""
+    let named = sessionListPageFromJson(%*{"items": [],
+      "nextPage": "/api/v1/sessions?page=next"})
+    check named.hasNextPage
+    check named.nextPage == 0
+    check sessionListPageFromJson(%*{"items": [],
+      "nextPage": "/api/v1/sessions?perPage=50&page=7"}).nextPage == 7
 
   test "a page without a total counts its items":
     check sessionListPageFromJson(%*{"items": [{"id": "a"}, {"id": "b"}]}).total == 2

@@ -395,23 +395,56 @@ proc listSessions*(client: HarborClient;
   ## refresh never reads as an empty fleet.
   sessionListPageOf(client.transport.request(client.listSessionsRequest(query)))
 
+proc nextSessionsRequest*(client: HarborClient; page: SessionListPage;
+    query = SessionListQuery()): HttpRequest =
+  ## The request for the page after `page`, which `query` asked for: the path
+  ## the server gave, on this client's own server, or `query` with the page
+  ## number it gave. Raises `HarborError` when `page` names no usable one.
+  if page.nextPath.len > 0:
+    return newRequest(hmGet, client.baseUrl & page.nextPath, "",
+      @[header("Accept", "application/json")] & client.auth.authHeaders())
+  if page.nextPage <= 0:
+    raise newException(HarborError,
+      if page.nextPageError.len > 0: page.nextPageError
+      else: "Harbor session list names no next page")
+  var next = query
+  next.page = page.nextPage
+  client.listSessionsRequest(next)
+
 proc listAllSessions*(client: HarborClient; query = SessionListQuery();
     perPage = 200): seq[JsonNode] =
   ## Every session of `GET /api/v1/sessions`, following `nextPage` from page
-  ## 1 (`perPage` rows a page; the server's maximum is 200). A `nextPage`
-  ## that does not move forward, or a page that is empty but names a next
-  ## one, raises `HarborError` rather than looping.
+  ## 1 (`perPage` rows a page; the server's maximum is 200).
+  ##
+  ## A first page that cannot be read raises `HarborError`. A later one, a
+  ## `nextPage` that cannot be used or was followed before, and an empty page
+  ## that names a next one raise `HarborListingError`, whose `items` are the
+  ## sessions read until then: a listing is never cut short in silence, and
+  ## never asked for in a loop.
   var paged = query
   paged.perPage = perPage
   paged.page = 1
+  var page = client.listSessions(paged)
+  var followed: seq[string] = @[]
   while true:
-    let page = client.listSessions(paged)
     result.add page.items
-    if page.nextPage == 0: return
-    if page.nextPage <= paged.page or page.items.len == 0:
-      raise newException(HarborError, "Harbor session list page " & $paged.page &
-        " names next page " & $page.nextPage)
-    paged.page = page.nextPage
+    if not page.hasNextPage and page.nextPageError.len == 0: return
+    try:
+      let request = client.nextSessionsRequest(page, paged)
+      if page.items.len == 0:
+        raise newException(HarborError,
+          "an empty Harbor session list page names a next page")
+      if request.url in followed or
+          (page.nextPath.len == 0 and page.nextPage <= paged.page):
+        raise newException(HarborError,
+          "the Harbor session list names a page it already sent")
+      followed.add request.url
+      if page.nextPage > 0: paged.page = page.nextPage
+      page = sessionListPageOf(client.transport.request(request))
+    except CatchableError as error:
+      let stopped = newException(HarborListingError, error.msg, error)
+      stopped.items = result
+      raise stopped
 
 proc lifecyclePath(after: string): string =
   var parts: seq[string] = @[]
