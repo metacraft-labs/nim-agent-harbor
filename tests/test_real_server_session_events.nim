@@ -170,21 +170,32 @@ suite "real ah-rest-server session event history and stream":
         check resumed[firstWithId].id == replay[^1].id
         check key(parseJson(resumed[firstWithId].data)) == key(oldestFirst[^1])
 
-      # What follows the last event, for a second: nothing, or frames that
-      # name no id and that the history does not hold.
+      # What follows the last event, for three seconds or until the server closes
+      # the stream of the ended session, whichever comes first: nothing, or
+      # frames that name no id and that the history does not hold.
       var known: seq[string] = @[]
       for event in oldestFirst: known.add key(event)
       var trailing = server.liveClient(apiKeyAuth(apiKey))
       trailing.frameStreamTransport = nativeHarborFrameStream(
-        timeoutMs = 20_000, untilEpochMs = int64(epochTime() * 1000) + 1_000)
+        timeoutMs = 20_000, untilEpochMs = int64(epochTime() * 1000) + 3_000)
       var extra: seq[string] = @[]
-      trailing.followSessionEvents(sessionId, proc(frame: SseFrame): bool =
-        if frame.id.len == 0:
-          let event = parseJson(frame.data)
-          if key(event) notin known: extra.add event{"type"}.getStr()
-        else:
-          check key(parseJson(frame.data)) in known
-        true)
+      var seen = 0
+      try:
+        trailing.followSessionEvents(sessionId, proc(frame: SseFrame): bool =
+          if frame.id.len == 0:
+            let event = parseJson(frame.data)
+            if key(event) notin known: extra.add event{"type"}.getStr()
+            else: inc seen
+          else:
+            check key(parseJson(frame.data)) in known
+            inc seen
+          true)
+      except HarborError as error:
+        # The message is all that tells this end from a failure; asyncdispatch
+        # appends its traceback to it.
+        if not error.msg.startsWith("Harbor event stream closed by the server"):
+          raise
+      check seen == total                # the whole replay came before the end
       echo "frames after the last event: ", extra
       for kind in extra: check kind == "prevented_halts"
       check client.readEventHistoryJson(sessionId)["total_count"].getInt() == total
