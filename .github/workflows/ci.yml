@@ -17,19 +17,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The Linux arm64 leg runs on the runner this job chooses: GitHub's hosted
+  # ubuntu-24.04-arm for a public repository, our own arm64 runners otherwise.
+  choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   # No `test` job: `just test` is `repro test`, which the `CI (reprobuild)`
   # workflow runs on every runner this workflow used.
 
   lint:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: choose-linux-arm64
     defaults:
       run:
         working-directory: nim-agent-harbor
     strategy:
       fail-fast: false
       matrix:
-        runner: [[self-hosted, linux, x64], [self-hosted, linux, arm64], [self-hosted, macos, arm64]]
-    runs-on: ${{ matrix.runner }}
+        include:
+          - runner: [self-hosted, linux, x64]
+          - os: linux
+            arch: arm64
+            # no `runner`: choose-linux-arm64 names it
+          - runner: [self-hosted, macos, arm64]
+    runs-on: ${{ matrix.runner || fromJSON(needs.choose-linux-arm64.outputs.runs_on) }}
     steps:
       # actions/checkout refuses a `path:` outside GITHUB_WORKSPACE, so the
       # sibling layout the Justfile expects (`../nim-everywhere`) is built
@@ -55,15 +72,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: lint-log-${{ join(matrix.runner, '-') }}
+          name: lint-log-${{ join(matrix.runner || fromJSON(needs.choose-linux-arm64.outputs.runs_on), '-') }}
           path: nim-agent-harbor/lint.log
   nix-build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: choose-linux-arm64
     strategy:
       fail-fast: false
       matrix:
-        runner: [[self-hosted, linux, x64], [self-hosted, linux, arm64], [self-hosted, macos, arm64]]
-    runs-on: ${{ matrix.runner }}
+        include:
+          - runner: [self-hosted, linux, x64]
+          - os: linux
+            arch: arm64
+            # no `runner`: choose-linux-arm64 names it
+          - runner: [self-hosted, macos, arm64]
+    runs-on: ${{ matrix.runner || fromJSON(needs.choose-linux-arm64.outputs.runs_on) }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup Nix
@@ -78,5 +101,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nix-build-log-${{ join(matrix.runner, '-') }}
+          name: nix-build-log-${{ join(matrix.runner || fromJSON(needs.choose-linux-arm64.outputs.runs_on), '-') }}
           path: nix-build.log
