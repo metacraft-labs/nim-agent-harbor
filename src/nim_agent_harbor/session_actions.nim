@@ -82,7 +82,7 @@ proc confirmAnswer*(confirm: bool): QuestionAnswer =
   QuestionAnswer(kind: qakConfirm, confirm: confirm)
 
 proc sessionPath(client: HarborClient; sessionId, rest: string): string =
-  client.baseUrl & "/api/v1/sessions/" & pathSegment(sessionId) & rest
+  client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & rest
 
 proc jsonPost(client: HarborClient; url: string; body: JsonNode): HttpRequest =
   newRequest(hmPost, url, $body,

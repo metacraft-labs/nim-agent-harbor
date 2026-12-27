@@ -207,6 +207,13 @@ suite "following a session's events":
     check header("Last-Event-ID", "7") in streamed[0].headers
     check header("Authorization", "ApiKey k") in streamed[0].headers
     for item in streamed[1].headers: check item.name != "Last-Event-ID"
+    client.streamSessionEvents("a/b c?d", proc(event: HarborEvent; cursor: string): bool =
+      true)
+    check streamed[2].url == base & "/api/v1/sessions/a%2Fb%20c%3Fd/events"
+    expect HarborError:
+      client.streamSessionEvents("..", proc(event: HarborEvent; cursor: string): bool =
+        true)
+    check streamed.len == 3
 
   test "followSessionEvents stops when the consumer returns false":
     let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =

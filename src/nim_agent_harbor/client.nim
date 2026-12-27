@@ -57,7 +57,7 @@ proc addParam(parts: var seq[string]; name, value: string) =
   if value.len > 0:
     parts.add name & "=" & value
 
-proc sessionSegment(sessionId: string): string
+proc sessionSegment*(sessionId: string): string
   ## The session id as one encoded segment of a route's path (below).
 
 proc eventsPath(sessionId: string; query: EventsQuery): string =
@@ -147,7 +147,7 @@ proc filePathSegments*(path: string): string =
     parts.add pathSegment(part)
   parts.join("/")
 
-proc sessionSegment(sessionId: string): string =
+proc sessionSegment*(sessionId: string): string =
   ## The session id as one segment of a session route's URL, percent-encoded,
   ## so that a `/`, a space or a `?` in it can neither name another route nor
   ## start a query. An empty id, `.` or `..` raises `HarborError`, because

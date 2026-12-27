@@ -46,6 +46,13 @@ suite "session action requests":
     check r.headerOf("Authorization") == "ApiKey k"
     check r.headerOf("Content-Type").startsWith("application/json")
 
+  test "the session id is one encoded segment, and an id that names no session is refused":
+    check client().promptSessionRequest("a/b c?d", "next").url ==
+      base & "/api/v1/sessions/a%2Fb%20c%3Fd/prompt"
+    for bad in ["", ".", ".."]:
+      expect HarborError:
+        discard client().promptSessionRequest(bad, "next")
+
   test "an operation id makes a prompt's delivery durable":
     let r = client().promptSessionRequest("s1", "next", operationId = "op-1")
     check r.bodyOf == %*{"prompt": "next", "operationId": "op-1"}

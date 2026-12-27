@@ -504,6 +504,8 @@ suite "creating and prompting over the client":
     discard client.sendPrompt("a/b c?d", @[harborTextBlock("one")])
     check sent[][1].url == "http://harbor.test/api/v1/sessions/a%2Fb%20c%3Fd/prompt"
     expect HarborError:
+      discard client.sendPrompt("..", @[harborTextBlock("one")])
+    expect HarborError:
       discard client.sendPrompt("s-1", @[harborImageBlock("file:///shot.png")])
     check sent[].len == 2
 
