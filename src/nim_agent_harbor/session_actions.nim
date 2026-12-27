@@ -34,7 +34,7 @@
 ## (an empty prompt or answer, an approval id the route cannot parse, a
 ## credential on a decision that takes none); the server decides the rest.
 
-import std/[json, strutils, uri]
+import std/[json, strutils]
 import nim_everywhere
 import nim_agent_harbor/[client, types]
 
@@ -81,12 +81,8 @@ proc optionsAnswer*(optionIds: seq[string]): QuestionAnswer =
 proc confirmAnswer*(confirm: bool): QuestionAnswer =
   QuestionAnswer(kind: qakConfirm, confirm: confirm)
 
-proc segment(value: string): string =
-  ## One path segment: an id holding `/`, `:` or `?` stays one segment.
-  encodeUrl(value, usePlus = false)
-
 proc sessionPath(client: HarborClient; sessionId, rest: string): string =
-  client.baseUrl & "/api/v1/sessions/" & segment(sessionId) & rest
+  client.baseUrl & "/api/v1/sessions/" & pathSegment(sessionId) & rest
 
 proc jsonPost(client: HarborClient; url: string; body: JsonNode): HttpRequest =
   newRequest(hmPost, url, $body,
@@ -225,7 +221,7 @@ proc answerQuestionRequest*(client: HarborClient; sessionId, requestId: string;
   if comment.len > 0:
     body["comment"] = %comment
   client.jsonPost(client.sessionPath(sessionId,
-    "/feedback/" & segment(requestId) & "/respond"), body)
+    "/feedback/" & pathSegment(requestId) & "/respond"), body)
 
 proc answerQuestion*(client: HarborClient; sessionId, requestId: string;
                      answer: QuestionAnswer; comment = ""): JsonNode {.discardable.} =
@@ -242,8 +238,8 @@ proc answerTaskFeedbackRequest*(client: HarborClient; taskId, feedbackId: string
   var body = %*{"response": answerPayload(answer, feedbackRequest = true)}
   if comment.len > 0:
     body["comment"] = %comment
-  client.jsonPost(client.baseUrl & "/api/v1/tasks/" & segment(taskId) &
-    "/feedback/" & segment(feedbackId) & "/respond", body)
+  client.jsonPost(client.baseUrl & "/api/v1/tasks/" & pathSegment(taskId) &
+    "/feedback/" & pathSegment(feedbackId) & "/respond", body)
 
 proc answerTaskFeedback*(client: HarborClient; taskId, feedbackId: string;
                          answer: QuestionAnswer; comment = ""): JsonNode {.discardable.} =
@@ -316,7 +312,7 @@ proc approvalVerdictRequest*(client: HarborClient; approvalId: string;
   if editedText.len > 0: body["editedText"] = %editedText
   if reason.strip().len > 0: body["reason"] = %reason
   client.jsonPost(client.baseUrl & "/api/v1/approval-requests/" &
-    segment(approvalId) & "/decision", body)
+    pathSegment(approvalId) & "/decision", body)
 
 proc sendApprovalVerdict*(client: HarborClient; approvalId: string;
                           approve: bool; reason = "";

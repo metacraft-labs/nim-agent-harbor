@@ -126,6 +126,160 @@ proc fetchTaskReport*(client: HarborClient; sessionId: string): HarborTaskReport
   taskReportOf(sessionId,
     client.transport.request(client.sessionReportRequest(sessionId)))
 
+# A session's changes: what it changed in its workspace and on its branch.
+# The four reads below follow agent-harbor's REST API
+# (https://github.com/agent-harbor/agent-harbor/blob/agents/specs/REST-Service/API.md):
+# `GET /api/v1/sessions/{id}/changes`, `/diff`, `/diff/{path}` and
+# `/files/content/{path}`. Each is a request builder, for a caller that
+# carries it with a transport of its own, a reader of the answer and a
+# `fetch…` that does both with the client's transport. The three JSON
+# readers return the server's JSON as it came: typing it is the caller's
+# choice. The contract is in `spec/session-changes.md`.
+
+proc pathSegment*(value: string): string =
+  ## `value` as ONE path segment: every byte outside the unreserved set is
+  ## percent-encoded, `/`, `:` and `?` included, and a space is `%20`,
+  ## never `+` (a server reads `+` in a path as a plus sign).
+  encodeUrl(value, usePlus = false)
+
+proc isDotSegment(part: string): bool =
+  # `pathSegment` leaves `.` unencoded (it is unreserved), and a URL parser,
+  # a browser's or Node's `fetch` among them, removes a `.` or `..` segment
+  # before the request is sent (RFC 3986 §5.2.4,
+  # https://url.spec.whatwg.org/#single-dot-path-segment). Encoding the dot
+  # would not help: the parser treats `%2E` as a dot too. Any other part,
+  # `%2e` spelt out included, is sent with its `%` encoded and stays a name.
+  part == "." or part == ".."
+
+proc filePathSegments*(path: string): string =
+  ## A file path for a route that captures the rest of the URL as the path:
+  ## each `/`-separated part encoded as `pathSegment` encodes it, with the
+  ## separators kept, so `docs/a b.md` is `docs/a%20b.md`. A path that names
+  ## no file inside the session raises `HarborError`: an empty path, a
+  ## leading or trailing `/`, an empty part (`a//b`), and a `.` or `..`
+  ## part, which a URL parser would resolve into another route.
+  if path.len == 0:
+    raise newException(HarborError, "Harbor file path is empty")
+  var parts: seq[string] = @[]
+  for part in path.split('/'):
+    if part.len == 0 or isDotSegment(part):
+      raise newException(HarborError,
+        "Harbor file path names no file in the session: " & path)
+    parts.add pathSegment(part)
+  parts.join("/")
+
+proc sessionSegment(sessionId: string): string =
+  ## The session id as one segment of a read's URL. An empty id, `.` or
+  ## `..` raises `HarborError`, because none of them names a session's route.
+  if sessionId.len == 0 or isDotSegment(sessionId):
+    raise newException(HarborError,
+      "Harbor session id names no session: '" & sessionId & "'")
+  pathSegment(sessionId)
+
+proc sessionReadUrl(client: HarborClient; sessionId, rest: string;
+    snapshotId = ""): string =
+  var query: seq[string] = @[]
+  if snapshotId.len > 0:
+    query.add "snapshotId=" & pathSegment(snapshotId)
+  client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & rest &
+    queryJoin(query)
+
+proc refuseOutside2xx(response: HttpResponse; what: string) =
+  if response.status < 200 or response.status >= 300:
+    raise newException(HarborError, what & " failed (HTTP " &
+      $response.status & "): " & response.body)
+
+proc jsonRead(client: HarborClient; url: string): HttpRequest =
+  newRequest(hmGet, url, "",
+    @[header("Accept", "application/json")] & client.auth.authHeaders())
+
+proc jsonObjectOf(response: HttpResponse; what: string): JsonNode =
+  ## The JSON object an answer carries. A status outside 2xx raises
+  ## `HarborError` with the status and the body; so does a body that is not
+  ## a JSON object, so a failed read never reads as an empty one.
+  response.refuseOutside2xx(what)
+  result = parseBodyOrRaise(response.body, what)
+  if result.kind != JObject:
+    raise newException(HarborError, what & " is not a JSON object: " &
+      response.body)
+
+proc sessionChangesRequest*(client: HarborClient; sessionId: string): HttpRequest =
+  ## `GET /api/v1/sessions/{id}/changes`: the changes on the session's
+  ## branch, grouped by milestone and by commit. Read the answer with
+  ## `sessionChangesJsonOf`.
+  client.jsonRead(client.sessionReadUrl(sessionId, "/changes"))
+
+proc sessionChangesJsonOf*(response: HttpResponse): JsonNode =
+  ## The branch changes an answer to `sessionChangesRequest` carries.
+  response.jsonObjectOf("Harbor session changes read")
+
+proc fetchSessionChanges*(client: HarborClient; sessionId: string): JsonNode =
+  ## `sessionChangesRequest` sent with the client's transport, read by
+  ## `sessionChangesJsonOf`.
+  sessionChangesJsonOf(client.transport.request(
+    client.sessionChangesRequest(sessionId)))
+
+proc sessionDiffRequest*(client: HarborClient; sessionId: string): HttpRequest =
+  ## `GET /api/v1/sessions/{id}/diff`: the session's whole diff, from its
+  ## starting snapshot to its end (or its current head while it runs).
+  ## Read the answer with `sessionDiffJsonOf`.
+  client.jsonRead(client.sessionReadUrl(sessionId, "/diff"))
+
+proc sessionDiffJsonOf*(response: HttpResponse): JsonNode =
+  ## The diff an answer to `sessionDiffRequest` carries.
+  response.jsonObjectOf("Harbor session diff read")
+
+proc fetchSessionDiff*(client: HarborClient; sessionId: string): JsonNode =
+  ## `sessionDiffRequest` sent with the client's transport, read by
+  ## `sessionDiffJsonOf`.
+  sessionDiffJsonOf(client.transport.request(client.sessionDiffRequest(sessionId)))
+
+proc sessionFileDiffRequest*(client: HarborClient; sessionId, path: string;
+    snapshotId = ""): HttpRequest =
+  ## `GET /api/v1/sessions/{id}/diff/{path}`: one file's diff, at
+  ## `snapshotId` when it is given. Read the answer with
+  ## `sessionFileDiffJsonOf`.
+  client.jsonRead(client.sessionReadUrl(sessionId,
+    "/diff/" & filePathSegments(path), snapshotId))
+
+proc sessionFileDiffJsonOf*(response: HttpResponse): JsonNode =
+  ## The file diff an answer to `sessionFileDiffRequest` carries.
+  response.jsonObjectOf("Harbor session file diff read")
+
+proc fetchSessionFileDiff*(client: HarborClient; sessionId, path: string;
+    snapshotId = ""): JsonNode =
+  ## `sessionFileDiffRequest` sent with the client's transport, read by
+  ## `sessionFileDiffJsonOf`.
+  sessionFileDiffJsonOf(client.transport.request(
+    client.sessionFileDiffRequest(sessionId, path, snapshotId)))
+
+proc sessionFileContentRequest*(client: HarborClient; sessionId, path: string;
+    snapshotId = ""): HttpRequest =
+  ## `GET /api/v1/sessions/{id}/files/content/{path}`: one file's bytes, at
+  ## `snapshotId` when it is given. The server answers raw bytes, not JSON.
+  ## Read the answer with `sessionFileContentOf`.
+  newRequest(hmGet, client.sessionReadUrl(sessionId,
+      "/files/content/" & filePathSegments(path), snapshotId), "",
+    @[header("Accept", "application/octet-stream, */*")] &
+      client.auth.authHeaders())
+
+proc sessionFileContentOf*(response: HttpResponse): string =
+  ## The file's bytes, exactly as the transport handed them over: a
+  ## transport that decodes the body as text alters a binary file, so a
+  ## caller that reads binary files carries the request with one that hands
+  ## the body over undecoded. A status outside 2xx raises `HarborError`
+  ## with the status and the body. The answer's headers (`Content-Type`,
+  ## `x-ah-snapshot-id`, …) stay on `response` for a caller that needs them.
+  response.refuseOutside2xx("Harbor session file content read")
+  response.body
+
+proc fetchSessionFileContent*(client: HarborClient; sessionId, path: string;
+    snapshotId = ""): string =
+  ## `sessionFileContentRequest` sent with the client's transport, read by
+  ## `sessionFileContentOf`.
+  sessionFileContentOf(client.transport.request(
+    client.sessionFileContentRequest(sessionId, path, snapshotId)))
+
 proc createTask*(client: HarborClient; req: CreateTaskRequest): CreateTaskResponse =
   let response = client.transport.request(newRequest(
     hmPost,

@@ -2,7 +2,10 @@
 ## for a caller that carries the requests with a transport of its own (a
 ## JavaScript host's `fetch`): `GET /api/v1/sessions/{id}` (the session's
 ## report), `GET /api/v1/sessions/{id}/events/history` (its history, a page
-## at a time) and `GET /api/v1/sessions/{id}/events` (its event stream).
+## at a time) and `GET /api/v1/sessions/{id}/events` (its event stream);
+## and the reads of what a session changed: `GET /api/v1/sessions/{id}/changes`
+## (its branch's changes), `/diff` (its whole diff), `/diff/{path}` (one
+## file's diff) and `/files/content/{path}` (one file's bytes).
 ##
 ## The HTTP peer is a recording closure, as in `test_inbox.nim`: these cases
 ## pin that each built request is the one the client sends (method, URL,
@@ -210,3 +213,200 @@ suite "following a session's events":
       check false
     except HarborError as error:
       check "(HTTP 404)" in error.msg
+
+const
+  changesBody = """{"repo":"/work/example","branch":"session/example","sessionId":"5e551011-0000-4000-8000-00000000c0de",
+    "sessionAlias":null,"stage":"waiting_for_review",
+    "record":{"areq_changes":[{"id":"EX-REQ1","path":"spec/a.md","change":"added"}],
+      "wide_blast_radius":[],"spec_files":[{"path":"spec/a.md","status":"added","category":"spec",
+      "wide_blast_radius":false}],"test_files":[],"implementation_files":[],"other_files":[]},
+    "byMilestone":[],"byCommit":[{"key":"0123abcd","label":"add a","kind":"commit",
+      "record":{"areq_changes":[],"wide_blast_radius":[],"spec_files":[],"test_files":[],
+      "implementation_files":[],"other_files":[]}}]}"""
+  diffBody = """{"subject":{"kind":"session","id":"5e551011-0000-4000-8000-00000000c0de"},
+    "from":{"kind":"snapshot","id":"s1","contentId":"ah1s:1"},
+    "to":{"kind":"git","id":"5e551011:worktree","contentId":"5e551011:worktree"},
+    "diff":"--- a/a.md\n+++ b/a.md\n","stat":" a.md | 1 +","filesChanged":1,"linesAdded":1,
+    "linesRemoved":0,"files":[{"path":"a.md","status":"added","linesAdded":1,"linesRemoved":0,
+    "binary":false}]}"""
+  fileDiffBody = """{"path":"docs/a b.md","status":"modified","diff":"@@ -1 +1 @@\n-a\n+b\n",
+    "linesAdded":1,"linesRemoved":1,"binary":false,"contextLines":3,
+    "sessionId":"5e551011-0000-4000-8000-00000000c0de",
+    "baseSnapshot":{"kind":"snapshot","id":"s1","contentId":"ah1s:1"},
+    "snapshot":{"kind":"snapshot","id":"s2","contentId":"ah1s:2"}}"""
+  notFoundBody = """{"type":"about:blank","title":"Session Not Found","status":404,
+    "detail":"no such session"}"""
+
+proc allBytes(): string =
+  for code in 0 .. 255:
+    result.add char(code)
+
+suite "a session's changes, for a caller with its own transport":
+  test "each request is the one the client sends":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(proc(req: HttpRequest): HttpResponse =
+      if req.url.contains("/files/content/"): ok("bytes")
+      elif req.url.contains("/diff/"): ok(fileDiffBody)
+      elif req.url.endsWith("/diff"): ok(diffBody)
+      else: ok(changesBody)), apiKeyAuth("k"))
+    discard client.fetchSessionChanges(sessionId)
+    discard client.fetchSessionDiff(sessionId)
+    discard client.fetchSessionFileDiff(sessionId, "docs/a b.md")
+    discard client.fetchSessionFileDiff(sessionId, "docs/a b.md", snapshotId = "s2")
+    discard client.fetchSessionFileContent(sessionId, "src/main.nim")
+    discard client.fetchSessionFileContent(sessionId, "src/main.nim", snapshotId = "s2")
+    check recorder.requests.len == 6
+    check sameRequest(client.sessionChangesRequest(sessionId), recorder.requests[0])
+    check sameRequest(client.sessionDiffRequest(sessionId), recorder.requests[1])
+    check sameRequest(client.sessionFileDiffRequest(sessionId, "docs/a b.md"),
+                      recorder.requests[2])
+    check sameRequest(client.sessionFileDiffRequest(sessionId, "docs/a b.md",
+      snapshotId = "s2"), recorder.requests[3])
+    check sameRequest(client.sessionFileContentRequest(sessionId, "src/main.nim"),
+                      recorder.requests[4])
+    check sameRequest(client.sessionFileContentRequest(sessionId, "src/main.nim",
+      snapshotId = "s2"), recorder.requests[5])
+
+  test "the routes, as the server names them":
+    let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      ok("")))
+    let session = base & "/api/v1/sessions/" & sessionId
+    check client.sessionChangesRequest(sessionId).url == session & "/changes"
+    check client.sessionDiffRequest(sessionId).url == session & "/diff"
+    check client.sessionFileDiffRequest(sessionId, "src/main.nim").url ==
+      session & "/diff/src/main.nim"
+    check client.sessionFileContentRequest(sessionId, "src/main.nim").url ==
+      session & "/files/content/src/main.nim"
+    for request in [client.sessionChangesRequest(sessionId),
+        client.sessionDiffRequest(sessionId),
+        client.sessionFileDiffRequest(sessionId, "a"),
+        client.sessionFileContentRequest(sessionId, "a")]:
+      check request.httpMethod == hmGet
+      check request.body == ""
+
+  test "a session id is one segment, and a file path one segment per part":
+    let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      ok("")))
+    let odd = "a/b:c d?e"
+    check client.sessionDiffRequest(odd).url ==
+      base & "/api/v1/sessions/a%2Fb%3Ac%20d%3Fe/diff"
+    check client.sessionFileDiffRequest(sessionId, "docs/a b+c/ü.md").url ==
+      base & "/api/v1/sessions/" & sessionId & "/diff/docs/a%20b%2Bc/%C3%BC.md"
+    check client.sessionFileContentRequest(sessionId, "docs/a b+c/ü.md").url ==
+      base & "/api/v1/sessions/" & sessionId & "/files/content/docs/a%20b%2Bc/%C3%BC.md"
+    check filePathSegments("a/b") == "a/b"
+    check filePathSegments("a b") == "a%20b"
+    check pathSegment("a+b c") == "a%2Bb%20c"
+
+  test "a snapshot id goes in the query only when it is given, encoded":
+    let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      ok("")))
+    let session = base & "/api/v1/sessions/" & sessionId
+    check client.sessionFileDiffRequest(sessionId, "a.md", snapshotId = "sess:worktree").url ==
+      session & "/diff/a.md?snapshotId=sess%3Aworktree"
+    check client.sessionFileContentRequest(sessionId, "a.md", snapshotId = "s 2").url ==
+      session & "/files/content/a.md?snapshotId=s%202"
+    check "?" notin client.sessionFileDiffRequest(sessionId, "a.md").url
+    check "?" notin client.sessionFileContentRequest(sessionId, "a.md").url
+
+  test "the headers: what each answer is read as, and the client's auth":
+    for auth in [apiKeyAuth("k"), bearerAuth("tok")]:
+      let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+        ok("")), auth)
+      let expected = authHeaders(auth)
+      check expected.len == 1
+      for request in [client.sessionChangesRequest(sessionId),
+          client.sessionDiffRequest(sessionId),
+          client.sessionFileDiffRequest(sessionId, "a")]:
+        check request.headers == @[header("Accept", "application/json")] & expected
+      check client.sessionFileContentRequest(sessionId, "a").headers ==
+        @[header("Accept", "application/octet-stream, */*")] & expected
+    let anonymous = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      ok("")))
+    check anonymous.sessionDiffRequest(sessionId).headers ==
+      @[header("Accept", "application/json")]
+
+  test "the JSON readers return the server's JSON as it came":
+    let changes = sessionChangesJsonOf(ok(changesBody))
+    check changes["stage"].getStr() == "waiting_for_review"
+    check changes["record"]["spec_files"][0]["path"].getStr() == "spec/a.md"
+    check changes["byCommit"][0]["key"].getStr() == "0123abcd"
+    check changes["sessionAlias"].kind == JNull
+    let diff = sessionDiffJsonOf(ok(diffBody))
+    check diff["to"]["kind"].getStr() == "git"
+    check diff["files"][0]["status"].getStr() == "added"
+    let fileDiff = sessionFileDiffJsonOf(ok(fileDiffBody))
+    check fileDiff["path"].getStr() == "docs/a b.md"
+    check fileDiff["snapshot"]["id"].getStr() == "s2"
+
+  test "a refusal raises and names its status and body":
+    for reader in [sessionChangesJsonOf, sessionDiffJsonOf, sessionFileDiffJsonOf]:
+      for answer in [HttpResponse(status: 404, body: notFoundBody),
+          HttpResponse(status: 503, body: """{"code":"inspection_in_progress","retryAfterSeconds":2}""",
+            headers: @[header("Retry-After", "2")]),
+          HttpResponse(status: 500, body: "boom"),
+          HttpResponse(status: 300, body: diffBody)]:
+        var said = ""
+        try: discard reader(answer)
+        except HarborError as refused: said = refused.msg
+        check ("(HTTP " & $answer.status & ")") in said
+        check answer.body in said
+    var said = ""
+    try: discard sessionFileContentOf(HttpResponse(status: 404, body: notFoundBody))
+    except HarborError as refused: said = refused.msg
+    check "(HTTP 404)" in said
+    check "Session Not Found" in said
+
+  test "a 2xx body that is not a JSON object raises":
+    for reader in [sessionChangesJsonOf, sessionDiffJsonOf, sessionFileDiffJsonOf]:
+      expect HarborError: discard reader(ok("not json"))
+      expect HarborError: discard reader(ok("[]"))
+      expect HarborError: discard reader(ok(""))
+
+  test "the file content reader returns the transport's body as it is, every byte value":
+    let bytes = allBytes()
+    check bytes.len == 256
+    let answer = HttpResponse(status: 200, body: bytes, headers: @[
+      header("Content-Type", "application/octet-stream")])
+    check sessionFileContentOf(answer) == bytes
+    check sessionFileContentOf(HttpResponse(status: 206, body: "ab")) == "ab"
+    check sessionFileContentOf(ok("")) == ""
+    let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      answer))
+    check client.fetchSessionFileContent(sessionId, "src/main.nim") == bytes
+
+  test "a status just outside 2xx is refused, and just inside it is read":
+    for status in [199, 300, 500, 503]:
+      expect HarborError: discard sessionFileContentOf(HttpResponse(status: status, body: "x"))
+      expect HarborError: discard sessionDiffJsonOf(HttpResponse(status: status, body: diffBody))
+    for status in [200, 299]:
+      check sessionFileContentOf(HttpResponse(status: status, body: "x")) == "x"
+      check sessionDiffJsonOf(HttpResponse(status: status, body: diffBody))["filesChanged"].getInt() == 1
+
+  test "a path or id that names no file or session is refused before anything is sent":
+    let recorder = Recorder()
+    let client = newHarborClient(base, recorder.answering(proc(req: HttpRequest): HttpResponse =
+      ok(changesBody)))
+    for path in ["", "/a.md", "a.md/", "a//b.md", ".", "..", "../changes", "a/./b", "a/../b", "a/.."]:
+      expect HarborError: discard client.sessionFileDiffRequest(sessionId, path)
+      expect HarborError: discard client.sessionFileContentRequest(sessionId, path)
+      expect HarborError: discard client.fetchSessionFileDiff(sessionId, path)
+      expect HarborError: discard client.fetchSessionFileContent(sessionId, path)
+    for id in ["", ".", ".."]:
+      expect HarborError: discard client.sessionChangesRequest(id)
+      expect HarborError: discard client.sessionDiffRequest(id)
+      expect HarborError: discard client.fetchSessionChanges(id)
+      expect HarborError: discard client.fetchSessionDiff(id)
+      expect HarborError: discard client.fetchSessionFileDiff(id, "a.md")
+    check recorder.requests.len == 0
+
+  test "a percent sign, dots inside a name and query delimiters stay data":
+    let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+      ok("")))
+    let session = base & "/api/v1/sessions/" & sessionId
+    check client.sessionFileDiffRequest(sessionId, "a%b/%2e/...x/.env").url ==
+      session & "/diff/a%25b/%252e/...x/.env"
+    check client.sessionFileContentRequest(sessionId, "a.md", snapshotId = "a+b&c=d#e").url ==
+      session & "/files/content/a.md?snapshotId=a%2Bb%26c%3Dd%23e"
+    check client.sessionChangesRequest("...").url ==
+      base & "/api/v1/sessions/.../changes"
