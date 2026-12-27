@@ -14,6 +14,9 @@ on:
   pull_request:
     branches: [main, dev, stable]
 
+permissions:
+  contents: read
+
 # Cancel superseded PR runs only: a new push to a PR makes its previous run
 # moot, and stale runs otherwise hold scarce self-hosted runners. Every other
 # event (mainline push, merge_group, tag, dispatch, schedule) gets a group
