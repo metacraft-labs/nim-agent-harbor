@@ -27,6 +27,7 @@ build-native:
     nim c {{paths}} tests/test_sse_chunks.nim
     nim c {{paths}} tests/test_server_launch.nim
     nim c {{paths}} tests/test_session_requests.nim
+    nim c {{paths}} tests/test_manager_conversations.nim
     nim c --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c --threads:on {{paths}} tests/test_real_server_ready.nim
@@ -44,6 +45,7 @@ build-js:
     nim js {{paths}} tests/test_sse_chunks.nim
     nim js {{paths}} tests/test_server_launch.nim
     nim js {{paths}} tests/test_session_requests.nim
+    nim js {{paths}} tests/test_manager_conversations.nim
     nim js {{paths}} tests/test_discovery_node.nim
     nim js {{paths}} tests/test_server_binary_node.nim
     nim js {{paths}} tests/test_real_server_node.nim
@@ -65,6 +67,7 @@ test-native:
     nim c -r {{paths}} tests/test_server_launch.nim
     nim c -r {{paths}} tests/test_session_requests.nim
     nim c -r {{paths}} tests/test_session_actions.nim
+    nim c -r {{paths}} tests/test_manager_conversations.nim
     nim c -r {{paths}} tests/test_real_server_actions.nim
     nim c -r --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
@@ -84,6 +87,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_launch.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_requests.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_actions.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_manager_conversations.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_discovery_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_binary_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_real_server_node.nim
@@ -106,6 +110,7 @@ lint-nim:
     nim check {{paths}} tests/test_sse_chunks.nim
     nim check {{paths}} tests/test_server_launch.nim
     nim check {{paths}} tests/test_session_requests.nim
+    nim check {{paths}} tests/test_manager_conversations.nim
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
     nim check --threads:on {{paths}} tests/test_real_server_ready.nim
