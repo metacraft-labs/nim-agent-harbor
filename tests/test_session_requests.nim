@@ -157,6 +157,13 @@ suite "reading a session's events":
       check events[0].message == "a"
       check events[1].kind == hekStatus
 
+  test "a JSON object that holds no list of events raises":
+    for body in ["{}", """{"events":null}""", """{"events":{}}"""]:
+      let answer = body
+      let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
+        ok(answer)))
+      expect HarborError: discard client.readSessionEvents(sessionId)
+
   test "a refused event read or history read raises":
     let client = newHarborClient(base, Recorder().answering(proc(req: HttpRequest): HttpResponse =
       HttpResponse(status: 500, body: "[]")))

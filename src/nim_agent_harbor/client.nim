@@ -343,7 +343,11 @@ proc readSessionEvents*(client: HarborClient; sessionId: string;
       for item in node.items:
         result.add eventFromJson(item)
     else:
-      for item in node{"events"}.items:
+      let events = node{"events"}
+      if events.isNil or events.kind != JArray:
+        raise newException(HarborError,
+          "Harbor session events: the answer holds no list of events")
+      for item in events.items:
         result.add eventFromJson(item)
   else:
     result = parseSseEvents(response.body)
