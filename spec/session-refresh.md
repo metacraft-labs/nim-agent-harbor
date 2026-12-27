@@ -4,7 +4,9 @@
 
 `fetchTaskReport(client, sessionId)` reads the authenticated
 `GET /api/v1/sessions/{sessionId}` endpoint. It never requests a `/report`
-sub-route. The returned `HarborTaskReport` is a session snapshot:
+sub-route. The session id is sent as one percent-encoded path segment, as
+the session's change reads send it (`session-changes.md`); an empty id, `.`
+or `..` raises `HarborError` before any request is sent. The returned `HarborTaskReport` is a session snapshot:
 
 | Report field | Session response field |
 | --- | --- |

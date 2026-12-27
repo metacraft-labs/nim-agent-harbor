@@ -95,13 +95,6 @@ type
     status*: string
     raw*: JsonNode
 
-proc sessionReportRequest*(client: HarborClient; sessionId: string): HttpRequest =
-  ## The request `fetchTaskReport` sends, for a caller that carries it with a
-  ## transport of its own (a JavaScript host's `fetch`); read the answer
-  ## with `taskReportOf`.
-  newRequest(hmGet, client.baseUrl & "/api/v1/sessions/" & sessionId, "",
-    @[header("Accept", "application/json")] & client.auth.authHeaders())
-
 proc taskReportOf*(sessionId: string; response: HttpResponse): HarborTaskReport =
   ## The report an answer to `sessionReportRequest` for `sessionId` carries.
   ## A refusal or an unreadable body raises `HarborError`, so a failed
@@ -117,24 +110,6 @@ proc taskReportOf*(sessionId: string; response: HttpResponse): HarborTaskReport 
   # and exposes that same value as working_copy_mode on /sessions/{id}/info.
   result.workingCopyMode = parsed{"workspace", "snapshotProvider"}.getStr("")
   result.status = parsed{"status"}.getStr("")
-
-proc fetchTaskReport*(client: HarborClient; sessionId: string): HarborTaskReport =
-  ## Pull the canonical session snapshot, preserving its JSON in ``raw``.
-  ## A session snapshot does not enumerate sibling sessions or identify its
-  ## orchestration task. Non-2xx responses raise ``HarborError`` so a failed
-  ## refresh cannot replace the caller's last known state with empty values.
-  taskReportOf(sessionId,
-    client.transport.request(client.sessionReportRequest(sessionId)))
-
-# A session's changes: what it changed in its workspace and on its branch.
-# The four reads below follow agent-harbor's REST API
-# (https://github.com/agent-harbor/agent-harbor/blob/agents/specs/REST-Service/API.md):
-# `GET /api/v1/sessions/{id}/changes`, `/diff`, `/diff/{path}` and
-# `/files/content/{path}`. Each is a request builder, for a caller that
-# carries it with a transport of its own, a reader of the answer and a
-# `fetch…` that does both with the client's transport. The three JSON
-# readers return the server's JSON as it came: typing it is the caller's
-# choice. The contract is in `spec/session-changes.md`.
 
 proc pathSegment*(value: string): string =
   ## `value` as ONE path segment: every byte outside the unreserved set is
@@ -183,6 +158,34 @@ proc sessionReadUrl(client: HarborClient; sessionId, rest: string;
     query.add "snapshotId=" & pathSegment(snapshotId)
   client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & rest &
     queryJoin(query)
+
+proc jsonRead(client: HarborClient; url: string): HttpRequest
+
+proc sessionReportRequest*(client: HarborClient; sessionId: string): HttpRequest =
+  ## The request `fetchTaskReport` sends, for a caller that carries it with a
+  ## transport of its own (a JavaScript host's `fetch`); read the answer
+  ## with `taskReportOf`. The id is one encoded segment of the URL, so an
+  ## empty id, `.` or `..` raises `HarborError` instead of naming another
+  ## route.
+  client.jsonRead(client.sessionReadUrl(sessionId, ""))
+
+proc fetchTaskReport*(client: HarborClient; sessionId: string): HarborTaskReport =
+  ## Pull the canonical session snapshot, preserving its JSON in ``raw``.
+  ## A session snapshot does not enumerate sibling sessions or identify its
+  ## orchestration task. Non-2xx responses raise ``HarborError`` so a failed
+  ## refresh cannot replace the caller's last known state with empty values.
+  taskReportOf(sessionId,
+    client.transport.request(client.sessionReportRequest(sessionId)))
+
+# A session's changes: what it changed in its workspace and on its branch.
+# The four reads below follow agent-harbor's REST API
+# (https://github.com/agent-harbor/agent-harbor/blob/agents/specs/REST-Service/API.md):
+# `GET /api/v1/sessions/{id}/changes`, `/diff`, `/diff/{path}` and
+# `/files/content/{path}`. Each is a request builder, for a caller that
+# carries it with a transport of its own, a reader of the answer and a
+# `fetch…` that does both with the client's transport. The three JSON
+# readers return the server's JSON as it came: typing it is the caller's
+# choice. The contract is in `spec/session-changes.md`.
 
 proc refuseOutside2xx(response: HttpResponse; what: string) =
   if response.status < 200 or response.status >= 300:

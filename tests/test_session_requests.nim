@@ -72,6 +72,15 @@ suite "a session's requests, for a caller with its own transport":
     check report.httpMethod == hmGet
     check report.url == base & "/api/v1/sessions/" & sessionId
     check header("Authorization", "Bearer tok") in report.headers
+    check header("Accept", "application/json") in report.headers
+    # The id is one encoded segment: a `/`, a space or a `?` in it cannot
+    # name another route or start a query, and an id that names no
+    # session is refused before anything is sent.
+    check client.sessionReportRequest("a/b c?d").url ==
+      base & "/api/v1/sessions/a%2Fb%20c%3Fd"
+    for bad in ["", ".", ".."]:
+      expect HarborError:
+        discard client.sessionReportRequest(bad)
     let page = client.eventHistoryRequest(sessionId, limit = 200, before = 42'i64)
     check page.url == base & "/api/v1/sessions/" & sessionId &
       "/events/history?limit=200&before=42"
