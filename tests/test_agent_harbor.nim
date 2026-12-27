@@ -501,9 +501,11 @@ suite "creating and prompting over the client":
     discard client.sendPrompt("s-1", @[harborTextBlock("one"), harborTextBlock("two")])
     check sent[][0].url == "http://harbor.test/api/v1/sessions/s-1/prompt"
     check parseJson(sent[][0].body) == %*{"prompt": "one\ntwo"}
+    discard client.sendPrompt("a/b c?d", @[harborTextBlock("one")])
+    check sent[][1].url == "http://harbor.test/api/v1/sessions/a%2Fb%20c%3Fd/prompt"
     expect HarborError:
       discard client.sendPrompt("s-1", @[harborImageBlock("file:///shot.png")])
-    check sent[].len == 1
+    check sent[].len == 2
 
   test "a refused prompt raises even when its body reads as an answer":
     let sent = new seq[HttpRequest]

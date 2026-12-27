@@ -90,6 +90,16 @@ suite "a session's requests, for a caller with its own transport":
     check header("Accept", "text/event-stream") in stream.headers
     check header("Last-Event-ID", "3") in stream.headers
     check header("Authorization", "Bearer tok") in stream.headers
+    # Every session route takes the id the same way: one encoded segment.
+    check client.eventHistoryRequest("a/b c?d", limit = 1).url ==
+      base & "/api/v1/sessions/a%2Fb%20c%3Fd/events/history?limit=1"
+    check client.sessionEventsRequest("a/b c?d").url ==
+      base & "/api/v1/sessions/a%2Fb%20c%3Fd/events"
+    for bad in ["", ".", ".."]:
+      expect HarborError:
+        discard client.eventHistoryRequest(bad)
+      expect HarborError:
+        discard client.sessionEventsRequest(bad)
 
   test "the readers read what the client reads":
     let report = taskReportOf(sessionId, ok(reportBody))
@@ -130,6 +140,11 @@ suite "reading a session's events":
     check recorder.requests[1].url == base & "/api/v1/sessions/" & sessionId & "/events"
     check client.eventHistoryRequest(sessionId).url ==
       base & "/api/v1/sessions/" & sessionId & "/events/history"
+    discard client.readSessionEvents("a/b c?d")
+    check recorder.requests[2].url == base & "/api/v1/sessions/a%2Fb%20c%3Fd/events"
+    expect HarborError:
+      discard client.readSessionEvents("..")
+    check recorder.requests.len == 3
 
   test "a JSON answer, a list or an events object, reads as typed events":
     for body in ["""[{"type":"log","message":"a"},{"type":"status","status":"running"}]""",

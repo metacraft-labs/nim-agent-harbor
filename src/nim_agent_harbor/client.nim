@@ -57,6 +57,9 @@ proc addParam(parts: var seq[string]; name, value: string) =
   if value.len > 0:
     parts.add name & "=" & value
 
+proc sessionSegment(sessionId: string): string
+  ## The session id as one encoded segment of a route's path (below).
+
 proc eventsPath(sessionId: string; query: EventsQuery): string =
   var parts: seq[string] = @[]
   if query.types.len > 0:
@@ -69,7 +72,7 @@ proc eventsPath(sessionId: string; query: EventsQuery): string =
   if query.perPage > 0:
     parts.add "perPage=" & $query.perPage
   parts.addParam("sort", query.sort)
-  "/api/v1/sessions/" & sessionId & "/events" & queryJoin(parts)
+  "/api/v1/sessions/" & sessionSegment(sessionId) & "/events" & queryJoin(parts)
 
 proc historyPath(sessionId: string; query: EventHistoryQuery): string =
   var parts: seq[string] = @[]
@@ -77,7 +80,8 @@ proc historyPath(sessionId: string; query: EventHistoryQuery): string =
     parts.add "limit=" & $query.limit
   if query.before > 0:
     parts.add "before=" & $query.before
-  "/api/v1/sessions/" & sessionId & "/events/history" & queryJoin(parts)
+  "/api/v1/sessions/" & sessionSegment(sessionId) & "/events/history" &
+    queryJoin(parts)
 
 type
   HarborTaskReport* = object
@@ -144,8 +148,10 @@ proc filePathSegments*(path: string): string =
   parts.join("/")
 
 proc sessionSegment(sessionId: string): string =
-  ## The session id as one segment of a read's URL. An empty id, `.` or
-  ## `..` raises `HarborError`, because none of them names a session's route.
+  ## The session id as one segment of a session route's URL, percent-encoded,
+  ## so that a `/`, a space or a `?` in it can neither name another route nor
+  ## start a query. An empty id, `.` or `..` raises `HarborError`, because
+  ## none of them names a session's route.
   if sessionId.len == 0 or isDotSegment(sessionId):
     raise newException(HarborError,
       "Harbor session id names no session: '" & sessionId & "'")
@@ -313,7 +319,7 @@ proc sendPrompt*(client: HarborClient; sessionId: string;
     text.add item.text
   let response = client.transport.request(newRequest(
     hmPost,
-    client.baseUrl & "/api/v1/sessions/" & sessionId & "/prompt",
+    client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & "/prompt",
     $(%*{"prompt": text.join("\n")}),
     @[header("Content-Type", "application/json; charset=utf-8")] & client.auth.authHeaders()))
   if response.status < 200 or response.status >= 300:
@@ -423,7 +429,8 @@ proc streamSessionEvents*(client: HarborClient; sessionId: string;
   var headers = @[header("Accept", "text/event-stream")] & client.auth.authHeaders()
   if after.len > 0: headers.add header("Last-Event-ID", after)
   client.streamTransport(newRequest(hmGet,
-    client.baseUrl & "/api/v1/sessions/" & sessionId & "/events", "", headers), onEvent)
+    client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & "/events", "",
+    headers), onEvent)
 
 type
   SseReader* = object
@@ -642,7 +649,7 @@ proc sessionEventsRequest*(client: HarborClient; sessionId: string;
   var headers = @[header("Accept", "text/event-stream")] & client.auth.authHeaders()
   if after.len > 0: headers.add header("Last-Event-ID", after)
   newRequest(hmGet,
-    client.baseUrl & "/api/v1/sessions/" & sessionId & "/events", "", headers)
+    client.baseUrl & "/api/v1/sessions/" & sessionSegment(sessionId) & "/events", "", headers)
 
 proc followSessionEvents*(client: HarborClient; sessionId: string;
     onFrame: HarborFrameCallback; after = "") =
