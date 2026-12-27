@@ -33,6 +33,7 @@ build-native:
     nim c {{paths}} tests/test_real_server_stop.nim
     nim c {{paths}} tests/test_mock_agent_binary.nim
     nim c {{paths}} tests/test_server_binary.nim
+    nim c {{paths}} tests/test_server_ends_with_test.nim
     nim c {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 build-js:
@@ -70,6 +71,7 @@ test-native:
     nim c -r {{paths}} tests/test_real_server_stop.nim
     nim c -r {{paths}} tests/test_mock_agent_binary.nim
     nim c -r {{paths}} tests/test_server_binary.nim
+    nim c -r {{paths}} tests/test_server_ends_with_test.nim
     nim c -r {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 test-js:
@@ -105,7 +107,9 @@ lint-nim:
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
     nim check --threads:on {{paths}} tests/test_real_server_ready.nim
+    nim check {{paths}} tests/test_real_server_stop.nim
     nim check {{paths}} tests/test_server_binary.nim
+    nim check {{paths}} tests/test_server_ends_with_test.nim
     nim check {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 lint-nix:

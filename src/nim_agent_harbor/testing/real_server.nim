@@ -15,7 +15,7 @@
 when defined(js):
   {.error: "nim_agent_harbor/testing/real_server starts a process; it is native only".}
 
-import std/[monotimes, net, os, osproc, posix, strtabs, strutils, tempfiles, times]
+import std/[monotimes, net, os, osproc, posix, streams, strtabs, strutils, tempfiles, times]
 from std/httpclient import nil
 from std/httpcore import nil
 import nim_everywhere
@@ -24,8 +24,15 @@ import ./server_launch
 
 export server_launch
 
+type ServerWatcher* = ref object
+  ## See `endWithThisProcess`.
+  process: Process
+    ## nil once dismissed.
+
 type RealServer* = object
   process*: Process
+  watcher: ServerWatcher
+    ## Stops the server when the test ends without `stop`.
   root*: string
   baseUrl*: string
 
@@ -75,6 +82,68 @@ proc freePort*(): Port =
   socket.bindAddr(Port(0), "127.0.0.1")
   socket.getLocalAddr()[1]
 
+const WatchScript = """
+exec >/dev/null 2>&1
+read -r word
+[ "$word" = dismissed ] && exit 0
+kill -TERM "-$1"
+n=0
+while kill -0 "-$1" && [ $n -lt 20 ]; do
+  [ $n -eq 10 ] && kill -KILL "-$1"
+  n=$((n + 1))
+  sleep 1
+done
+kill -0 "-$1" || rm -rf "$2"
+"""
+  ## `sh` of the watcher: $1 the server's process group, $2 its directory,
+  ## removed only once the group is gone. Its input ends when the test is
+  ## gone, whatever ended it: the kernel closes the test's end of the pipe.
+  ## (Asking for the test's pid would not do: an ended test keeps its pid until
+  ## it is reaped, and who reaps it may first read its output to an end that
+  ## the server holds open.) No `kill --`: dash's `kill` refuses it.
+
+proc setsidBinary(): string =
+  ## util-linux `setsid`, which gives what it runs a group of its own.
+  result = findExe("setsid")
+  if result.len == 0:
+    raise newException(IOError, "the test server is started through " &
+      "util-linux `setsid`, which gives it a process group of its own " &
+      "on Linux, and `setsid` is not on PATH")
+
+proc endWithThisProcess*(pgid: Pid; root: string): ServerWatcher =
+  ## A watcher that stops the process group `pgid` and removes `root` once
+  ## this process is gone, unless `dismiss` ends it before. A test whose
+  ## `require` fails ends in `quit`, and one that crashes or is killed runs
+  ## nothing more either: `defer` is skipped, `stop` is never called, and the
+  ## server lived on, holding the test's output open. The watcher is in a
+  ## process group of its own and holds none of the test's streams.
+  if pgid <= 1 or root.len == 0:
+    raise newException(ValueError, "no process group of a test server: " & $pgid)
+  let sh = findExe("sh")
+  if sh.len == 0:
+    raise newException(IOError, "the test server's watcher needs `sh` on PATH")
+  let args = @["-c", WatchScript, "sh", $pgid, root]
+  result = ServerWatcher(process:
+    when defined(linux): startProcess(setsidBinary(), args = @[sh] & args, options = {})
+    else: startProcess(sh, args = args, options = {poDaemon}))
+  # What the test starts later must not hold the pipe open in its place.
+  if fcntl(result.process.inputHandle.cint, F_SETFD, FD_CLOEXEC) == -1:
+    raiseOSError(osLastError())
+
+proc dismiss*(watcher: ServerWatcher) =
+  ## Ends the watcher without it doing anything. Nothing for nil or a second
+  ## time.
+  if watcher.isNil or watcher.process.isNil: return
+  let process = watcher.process
+  watcher.process = nil
+  try:
+    process.inputStream.write("dismissed\n")
+    process.inputStream.flush()
+  except IOError, OSError:
+    discard                            # it is gone already
+  discard process.waitForExit()
+  process.close()
+
 proc stop*(server: RealServer)
 
 proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
@@ -105,12 +174,7 @@ proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
     # `setsid`, run as the child osproc forks (never a group leader), execs
     # the server in place: same pid, a new session and group.
     when defined(linux):
-      let setsidExe = findExe("setsid")
-      if setsidExe.len == 0:
-        raise newException(IOError, "the test server is started through " &
-          "util-linux `setsid`, which gives it a process group of its own " &
-          "on Linux, and `setsid` is not on PATH")
-      result.process = startProcess(setsidExe, workingDir = root,
+      result.process = startProcess(setsidBinary(), workingDir = root,
         args = @[binary] & serverArgs(root),
         env = env,
         options = {poParentStreams})
@@ -129,6 +193,7 @@ proc startServer*(binary: string; apiKey = ""; port = Port(0)): RealServer =
           ") does not lead a process group of its own (pgid " &
           $getpgid(pid) & "), so `stop` could not reach what it starts")
       sleep(10)
+    result.watcher = endWithThisProcess(pid, root)
 
     # Monotonic, so a wall-clock step (NTP, suspend) cannot cut the wait short
     # or stretch it.
@@ -197,5 +262,6 @@ proc stop*(server: RealServer) =
     server.process.close()
     # What it started is still in its group, the server gone or not.
     stopGroup(pgid)
+    server.watcher.dismiss()
   if server.root.len > 0:
     removeDir(server.root)
