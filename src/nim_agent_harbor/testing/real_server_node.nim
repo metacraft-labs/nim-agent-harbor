@@ -28,17 +28,6 @@ type
 
 proc nodeEnv(name: cstring): cstring {.importjs:
   "(process.env[#] || '')".}
-proc whichOnPath(name: cstring): cstring {.importjs: """
-  ((name) => {
-    const fs = require('fs'), path = require('path');
-    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-      if (!dir) continue;
-      const candidate = path.join(dir, name);
-      try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; }
-      catch (e) {}
-    }
-    return '';
-  })(#)""".}
 proc makeShortTempDir(): cstring {.importjs:
   "require('fs').mkdtempSync('/tmp/ahk')@".}
 proc removeTree(path: cstring) {.importjs:
@@ -79,11 +68,9 @@ proc sleepMs(ms: int): Future[void] {.importjs:
 proc nowMs(): float {.importjs: "performance.now()@".}
 
 proc serverBinaryNode*(): string =
-  ## The server to start, or "" when none is installed: `AH_SERVER_BIN`,
-  ## else `ah` on `PATH`.
-  result = $nodeEnv("AH_SERVER_BIN")
-  if result.len == 0:
-    result = $whichOnPath("ah")
+  ## The server to start, as `AH_SERVER_BIN` names it; "" when it is unset
+  ## (a test then fails with `NoServerBinary`). An `ah` on `PATH` is not used.
+  $nodeEnv("AH_SERVER_BIN")
 
 proc freePortNode*(): Future[int] =
   ## A loopback port no one listens on at the moment of the call.

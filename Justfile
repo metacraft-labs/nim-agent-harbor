@@ -32,6 +32,7 @@ build-native:
     nim c --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c {{paths}} tests/test_real_server_stop.nim
     nim c {{paths}} tests/test_mock_agent_binary.nim
+    nim c {{paths}} tests/test_server_binary.nim
     nim c {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 build-js:
@@ -42,6 +43,7 @@ build-js:
     nim js {{paths}} tests/test_server_launch.nim
     nim js {{paths}} tests/test_session_requests.nim
     nim js {{paths}} tests/test_discovery_node.nim
+    nim js {{paths}} tests/test_server_binary_node.nim
     nim js {{paths}} tests/test_real_server_node.nim
 
 test:
@@ -67,6 +69,7 @@ test-native:
     nim c -r --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c -r {{paths}} tests/test_real_server_stop.nim
     nim c -r {{paths}} tests/test_mock_agent_binary.nim
+    nim c -r {{paths}} tests/test_server_binary.nim
     nim c -r {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 test-js:
@@ -78,6 +81,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_requests.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_actions.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_discovery_node.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_binary_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_real_server_node.nim
 
 lint: check-dependencies lint-nim lint-nix
@@ -101,6 +105,7 @@ lint-nim:
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
     nim check --threads:on {{paths}} tests/test_real_server_ready.nim
+    nim check {{paths}} tests/test_server_binary.nim
     nim check {{paths}} tests/test_nimcache_is_worktree_local.nim
 
 lint-nix:

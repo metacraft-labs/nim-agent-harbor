@@ -39,8 +39,8 @@ session response on the canonical route.
 [`test_real_server_auth.nim`](../tests/test_real_server_auth.nim) creates a
 task on a real authenticated server, verifies the session endpoint succeeds
 while `/report` returns 404, and checks refresh fields and missing-session
-errors. Set `AH_SERVER_BIN` to the server executable when validating this
-contract so the test executes.
+errors. `AH_SERVER_BIN` names the server executable to test; the
+real-server tests fail when it is unset, and never look for one on `PATH`.
 
 [`test_agent_harbor.nim`](../tests/test_agent_harbor.nim) checks captured session
 parsing on native and JavaScript targets, preserves raw data, and verifies

@@ -42,8 +42,7 @@ proc runRealServerCli*(apiKey: string; input, output: Stream;
   ## Serves one server until `input` ends; 0 on a clean stop, 1 when the
   ## server could not start.
   if binary.len == 0:
-    stderr.writeLine "real_server_cli: no Agent Harbor server binary: `ah` " &
-      "is not on PATH and AH_SERVER_BIN is unset"
+    stderr.writeLine "real_server_cli: " & NoServerBinary
     return 1
   var server: RealServer
   try:

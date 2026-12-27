@@ -4,8 +4,8 @@
 ## support, not part of the client: nothing in `nim_agent_harbor` imports it,
 ## and a consumer imports `nim_agent_harbor/testing/real_server` explicitly.
 ##
-## The server is the installed `agent-harbor` package, or the binary named by
-## `AH_SERVER_BIN`. Its state lives in a fresh directory under `/tmp` that is
+## The server is the binary `AH_SERVER_BIN` names; none is looked for when the
+## variable is unset. Its state lives in a fresh directory under `/tmp` that is
 ## also its `HOME` and XDG base, so it never sees the operator's own
 ## configuration, sessions or credentials, and it listens on a free loopback
 ## port. Native only: it spawns a process and talks plain HTTP. The
@@ -50,10 +50,9 @@ proc nativeTransport*(): HttpTransport =
       body: httpclient.body(response))
 
 proc serverBinary*(): string =
-  ## The server to start, or "" when none is installed.
-  result = getEnv("AH_SERVER_BIN")
-  if result.len == 0:
-    result = findExe("ah")
+  ## The server to start, as `AH_SERVER_BIN` names it; "" when it is unset
+  ## (a test then fails with `NoServerBinary`). An `ah` on `PATH` is not used.
+  getEnv("AH_SERVER_BIN")
 
 proc mockAgentBinary*(): string =
   ## Agent Harbor's `mock-agent` (`cargo build -p mock-agent --bin

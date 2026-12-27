@@ -4,9 +4,9 @@
 ## sessions on request, and stops the server when its input ends.
 ##
 ## No mocks: the launcher is compiled and run as a separate process here,
-## exactly as such a suite runs it, against the installed `ah` (or
-## `AH_SERVER_BIN`); the sessions it reports are read back from the server
-## through the client. Without a server binary the suite fails: a skipped
+## exactly as such a suite runs it, against the server
+## `AH_SERVER_BIN` names; the sessions it reports are read back from the server
+## through the client. When it is unset the suite fails: a skipped
 ## suite here would read as a pass.
 
 import std/[compilesettings, json, os, osproc, sequtils, streams, strutils, unittest]
@@ -53,7 +53,9 @@ proc readLineOf(p: Process): string =
 suite "the real-server launcher":
   test "it serves a private server, creates sessions on request, and stops at the end of its input":
     let binary = serverBinary()
-    check binary.len > 0
+    if binary.len == 0:
+      echo NoServerBinary
+      fail()
     if binary.len > 0:
       let cli = compileCli()
       check cli.len > 0

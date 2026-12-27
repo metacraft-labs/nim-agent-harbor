@@ -18,6 +18,11 @@ const
     ## so it never sees the operator's configuration, sessions or
     ## credentials.
 
+const NoServerBinary* =
+  "no Agent Harbor server binary: AH_SERVER_BIN is unset (it names the `ah` to test)"
+  ## What a test that needs a real server says, and fails with, when nobody
+  ## named one.
+
 proc serverEnv*(root, path, apiKey: string; port: int): seq[(string, string)] =
   ## The server's whole environment: `PATH` (to find the tools it runs),
   ## `HOME` and the XDG bases under `root`, its REST address, and its API

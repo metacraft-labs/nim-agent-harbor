@@ -19,8 +19,8 @@
 ## - negative controls: a cursor from another epoch yields `resync`
 ##   (`unknown_epoch`) first, and a malformed one `resync` (`invalid_cursor`).
 ##
-## When no `ah` binary is available the test is skipped with the reason
-## printed, so hosts without Agent Harbor stay green. Native only.
+## `AH_SERVER_BIN` names the server to test; unset, the test fails and says
+## so. Native only.
 
 import std/[algorithm, json, os, osproc, sequtils, strutils]
 import unittest
@@ -58,9 +58,8 @@ suite "real ah-rest-server session list and lifecycle feed":
 
   test "list, follow, resume and resync":
     if binary.len == 0:
-      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-        "AH_SERVER_BIN is unset"
-      skip()
+      echo NoServerBinary
+      fail()
     else:
       let server = startServer(binary, apiKey)
       defer: server.stop()

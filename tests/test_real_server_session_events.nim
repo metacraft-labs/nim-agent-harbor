@@ -27,8 +27,8 @@
 ## earlier server could leave a connection's first event without an id, so
 ## the test allows that.
 ##
-## When no `ah` binary is available the test is skipped with the reason
-## printed, so hosts without Agent Harbor stay green. Native only.
+## `AH_SERVER_BIN` names the server to test; unset, the test fails and says
+## so. Native only.
 
 import std/[json, os, osproc, strutils, times]
 import unittest
@@ -87,9 +87,8 @@ suite "real ah-rest-server session event history and stream":
 
   test "history and stream agree, and the stream resumes after an id":
     if binary.len == 0:
-      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-        "AH_SERVER_BIN is unset"
-      skip()
+      echo NoServerBinary
+      fail()
     else:
       let server = startServer(binary, apiKey)
       defer: server.stop()

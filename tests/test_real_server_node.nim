@@ -3,10 +3,10 @@
 ## that runs on Node: a desktop app's main process, which follows the server
 ## for its windows.
 ##
-## No mocks: the server is the installed `ah` (or `AH_SERVER_BIN`), started
+## No mocks: the server is the one `AH_SERVER_BIN` names, started
 ## with the same environment and arguments the native harness uses
 ## (`testing/server_launch`), and answered over real HTTP with Node's
-## `fetch`. When no server binary is installed the suite says so and fails:
+## `fetch`. When the variable is unset the suite says so and fails:
 ## a skipped suite here would read as a pass.
 ##
 ## Run with `nim js -d:nodejs -r` (Node).
@@ -36,8 +36,10 @@ proc ck(cond: bool; name: string) =
 proc run() {.async.} =
   echo "[Suite] a real server started from Node"
   let binary = serverBinaryNode()
-  ck binary.len > 0, "a server binary is installed (`ah` on PATH or AH_SERVER_BIN)"
-  if binary.len == 0: return
+  ck binary.len > 0, "AH_SERVER_BIN names the server to start"
+  if binary.len == 0:
+    echo NoServerBinary
+    return
   let server = await startServerNode(binary, apiKey = "node-harness-key")
   ck server.baseUrl.startsWith("http://127.0.0.1:"), "it listens on loopback"
   # `/healthz` answers while the daemon is still starting; a session created

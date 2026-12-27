@@ -11,7 +11,7 @@
 ## daemon publishes its PID file (`server.pid` under its state directory)
 ## when its startup is complete; the launcher waits for it.
 ##
-## A real `ah server start`, no doubles. Without an `ah` binary the case
+## A real `ah server start`, no doubles. With `AH_SERVER_BIN` unset the case
 ## fails: the launcher cannot be checked without the server it launches.
 
 import std/[os, unittest]
@@ -20,8 +20,7 @@ import nim_agent_harbor/testing/[real_server, server_launch]
 suite "the test server launcher":
   test "the server is reported up once its daemon has finished starting":
     let binary = serverBinary()
-    doAssert binary.len > 0,
-      "no Agent Harbor server binary: `ah` is not on PATH and AH_SERVER_BIN is unset"
+    doAssert binary.len > 0, NoServerBinary
     let server = startServer(binary)
     defer: server.stop()
     check fileExists(serverReadyFile(server.root))

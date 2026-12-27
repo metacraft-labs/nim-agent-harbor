@@ -11,7 +11,7 @@
 ## this waited), stops the server, and checks that nothing whose HOME is the
 ## server's directory is left running and that the directory is gone.
 ##
-## A real `ah server start`, no doubles; without an `ah` binary the case
+## A real `ah server start`, no doubles; with `AH_SERVER_BIN` unset the case
 ## fails, as the launcher cannot be checked without the server it launches.
 
 import std/[monotimes, os, osproc, strutils, times, unittest]
@@ -49,7 +49,9 @@ proc waitForBranchCreate(root: string): bool =
 suite "the test server's stop":
   test "a server stopped right after a task leaves nothing running and no directory":
     let binary = serverBinary()
-    check binary.len > 0
+    if binary.len == 0:
+      echo NoServerBinary
+      fail()
     if binary.len > 0:
       for round in 1 .. Rounds:
         let server = startServer(binary)

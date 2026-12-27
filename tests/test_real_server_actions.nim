@@ -15,8 +15,8 @@
 ## on a question, which needs a deterministic way to make one ask (requested
 ## from Agent Harbor's owners, 2026-12-01).
 ##
-## When no `ah` binary is available the test is skipped with the reason
-## printed, so hosts without Agent Harbor stay green. Native only.
+## `AH_SERVER_BIN` names the server to test; unset, the test fails and says
+## so. Native only.
 
 import std/[json, os, osproc, strutils, times]
 import unittest
@@ -69,9 +69,8 @@ suite "real ah-rest-server session actions":
 
   test "prompt, answer, decide and stop reach the server; refusals are typed":
     if binary.len == 0:
-      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-        "AH_SERVER_BIN is unset"
-      skip()
+      echo NoServerBinary
+      fail()
     else:
       let server = startServer(binary, apiKey)
       defer: server.stop()
@@ -156,9 +155,8 @@ suite "real ah-rest-server session actions":
     # reason, and the request stays pending (measured 2026-12-01, ah
     # 0.6.17-dev).
     if binary.len == 0:
-      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-        "AH_SERVER_BIN is unset"
-      skip()
+      echo NoServerBinary
+      fail()
     else:
       let server = startServer(binary, apiKey)
       defer: server.stop()

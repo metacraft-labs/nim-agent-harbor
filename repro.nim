@@ -60,9 +60,10 @@
 ##     pass/fail rule (failure sentinels, exit status, an ``[OK]`` line) the
 ##     direct recipe applies.
 ##
-## The real-server tests start the installed Agent Harbor server (``ah`` on
-## the PATH, or ``AH_SERVER_BIN``); their execute edges name ``ah`` as a
-## tool so it is on the action's PATH.
+## The real-server tests start the Agent Harbor server ``AH_SERVER_BIN``
+## names, and fail when it is unset; their execute edges pass the variable
+## through and are never cached, since a passed-through variable's value is not
+## part of an edge's key.
 ##
 ## **Tool provisioning.** On Linux/macOS ``defaultToolProvisioning "path"``
 ## matches the canonical recipes: the nix dev shell puts ``nim`` + ``gcc``
@@ -100,19 +101,17 @@ type
     fixtures: string
       ## A fixture directory the test embeds; empty when none.
     realServer: bool
-      ## The test starts the installed Agent Harbor server.
+      ## The test starts the Agent Harbor server ``AH_SERVER_BIN`` names.
     compiler: bool
       ## The test runs the Nim compiler recorded at its build.
-    git: bool
-      ## The test runs ``git`` (it makes a repository for the probe task).
 
 # The native corpus: every file the ``Justfile``'s ``test-native`` recipe
 # runs, with the flags it passes. ``futureLogging`` is the define the stream
 # lifecycle test needs; ``buildNimUnittest`` compiles every binary
 # ``--threads:on`` (the recipe names it for four of them; it is Nim 2's
 # default for the rest). ``fixtures`` names the captured server answers a test
-# embeds with ``staticRead``. The real-server files start the installed
-# Agent Harbor server (``ah``, or ``AH_SERVER_BIN``); see ``ah`` below.
+# embeds with ``staticRead``. The real-server files start the
+# Agent Harbor server ``AH_SERVER_BIN`` names.
 const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_native_stream_lifecycle",
     defines: @["futureLogging"]),
@@ -128,14 +127,13 @@ const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_inbox", fixtures: "tests/fixtures/inbox"),
   AgentHarborTestSpec(stem: "test_session_requests"),
   AgentHarborTestSpec(stem: "test_session_actions"),
-  AgentHarborTestSpec(stem: "test_real_server_actions", realServer: true,
-    git: true),
+  AgentHarborTestSpec(stem: "test_real_server_actions", realServer: true),
   AgentHarborTestSpec(stem: "test_native_deadlines"),
   AgentHarborTestSpec(stem: "test_native_stream_until"),
   AgentHarborTestSpec(stem: "test_real_server_ready", realServer: true),
-  AgentHarborTestSpec(stem: "test_real_server_stop", realServer: true,
-    git: true),
+  AgentHarborTestSpec(stem: "test_real_server_stop", realServer: true),
   AgentHarborTestSpec(stem: "test_mock_agent_binary"),
+  AgentHarborTestSpec(stem: "test_server_binary"),
   AgentHarborTestSpec(stem: "test_nimcache_is_worktree_local", compiler: true),
 ]
 
@@ -148,6 +146,7 @@ const jsBuildSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_inbox", fixtures: "tests/fixtures/inbox"),
   AgentHarborTestSpec(stem: "test_session_requests"),
   AgentHarborTestSpec(stem: "test_discovery_node"),
+  AgentHarborTestSpec(stem: "test_server_binary_node"),
   AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
 ]
 const jsTestSpecs: seq[AgentHarborTestSpec] = @[
@@ -157,6 +156,7 @@ const jsTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_session_requests"),
   AgentHarborTestSpec(stem: "test_session_actions"),
   AgentHarborTestSpec(stem: "test_discovery_node"),
+  AgentHarborTestSpec(stem: "test_server_binary_node"),
   AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
 ]
 
@@ -188,12 +188,6 @@ package nim_agent_harbor:
     "grep"
     # Runs the ``nim js -d:nodejs`` output of the JS test matrix.
     "node >=18"
-    # The real-server tests start the installed Agent Harbor server, which
-    # path provisioning finds on the PATH. No package declares an ``ah``
-    # archive for Windows' tarball provisioning, so the Windows graph does
-    # not name it.
-    when not defined(windows):
-      "ah"
     # ``test_real_server_actions`` makes a git repository for its probe task.
     "git"
     # The C back-end `nim c` shells out to: Apple clang on macOS, gcc elsewhere.
@@ -239,18 +233,19 @@ package nim_agent_harbor:
 
     proc bindRuntimeTools(actionId: string; spec: AgentHarborTestSpec) =
       ## The programs a test starts at run time. An execute action's PATH
-      ## holds only the tools it names, so each one is named here.
+      ## holds only the tools it names, so each one is named here. A
+      ## real-server test names none and so keeps the PATH `repro` was started
+      ## with: the server it starts, and the commands that server runs, are not
+      ## this graph's tools. Its edge is never cached.
       if spec.realServer:
-        when not defined(windows):
-          appendRegisteredActionToolIdentityRefs(actionId, ["ah"])
+        appendRegisteredActionEnvPassthrough(actionId, ["AH_SERVER_BIN"])
+        return
       if spec.compiler:
         appendRegisteredActionToolIdentityRefs(actionId, ["nim"])
         when defined(macosx):
           appendRegisteredActionToolIdentityRefs(actionId, ["clang"])
         else:
           appendRegisteredActionToolIdentityRefs(actionId, ["gcc"])
-      if spec.git:
-        appendRegisteredActionToolIdentityRefs(actionId, ["git"])
 
     for spec in nativeTestSpecs:
       let edge = buildNimUnittest.build(
@@ -278,6 +273,7 @@ package nim_agent_harbor:
       let executeEdge = edge.testBinary.run(
         actionId = "nim_agent_harbor.test_execute." & spec.stem,
         registerImplicitName = false,
+        cacheable = not spec.realServer,
         extraInputs = runInputs)
       bindRuntimeTools(executeEdge.id, spec)
       testExecuteActions.add(executeEdge)
@@ -318,6 +314,7 @@ package nim_agent_harbor:
         args = @[JsTestGate, jsOut],
         actionId = "nim_agent_harbor.js_test_execute." & spec.stem,
         after = @[jsTestBuildEdge],
+        cacheable = not spec.realServer,
         extraInputs = @[JsTestGate, jsOut])
       bindRuntimeTools(jsTestExecuteEdge.id, spec)
       jsTestBuildActions.add(jsTestBuildEdge)

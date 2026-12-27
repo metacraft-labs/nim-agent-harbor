@@ -169,8 +169,16 @@ jobs:
 
       - name: repro test
         # Materialises the `test` collection (dependency check, native and
-        # JS legs). `just test` is this same command.
-        run: dev-exec repro test
+        # JS legs). `just test` is this same command. The real-server tests
+        # start the server AH_SERVER_BIN names: here, the runner's own.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS}" != Windows ]; then
+            AH_SERVER_BIN="${AH_SERVER_BIN:-$(command -v ah || true)}"
+            export AH_SERVER_BIN
+          fi
+          dev-exec repro test
 
       # Diagnostics on failure. Three things below are load-bearing:
       #

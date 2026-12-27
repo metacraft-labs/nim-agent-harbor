@@ -12,8 +12,8 @@
 ## - session refresh uses the canonical session route and nested workspace
 ##   fields; the nonexistent /report route gets 404 and missing sessions raise.
 ##
-## When no `ah` binary is available the test is skipped with the reason
-## printed, so hosts without Agent Harbor stay green. Native only: it spawns a
+## `AH_SERVER_BIN` names the server to test; unset, the test fails and says
+## so. Native only: it spawns a
 ## process and talks plain HTTP.
 
 import std/[json, os, strutils]
@@ -29,9 +29,8 @@ suite "real ah-rest-server authentication and session refresh":
 
   test "authenticated task creation and canonical session refresh":
     if binary.len == 0:
-      echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-        "AH_SERVER_BIN is unset"
-      skip()
+      echo NoServerBinary
+      fail()
     else:
       let server = startServer(binary, apiKey)
       defer: server.stop()
