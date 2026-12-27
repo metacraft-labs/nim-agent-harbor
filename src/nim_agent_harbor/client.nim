@@ -400,8 +400,10 @@ proc readEventHistoryJson*(client: HarborClient; sessionId: string;
   ## the events as sent, with every field the typed `readEventHistory` drops.
   ##
   ## The history counts every event of the session, the first included. The
-  ## stream's (`followSessionEvents`) ids are in the same order, but they are
-  ## not positions a reader may compute with: see there.
+  ## history is in time order, the stream (`followSessionEvents`) in the order
+  ## the server stored the events. The two can differ, so match their events
+  ## by content, not by position; nor may a reader compute with the stream's
+  ## ids: see there.
   eventHistoryJsonOf(client.transport.request(
     client.eventHistoryRequest(sessionId, limit, before)))
 

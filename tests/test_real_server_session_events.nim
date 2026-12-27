@@ -7,9 +7,13 @@
 ##
 ## - the history (`GET /api/v1/sessions/{id}/events/history`) and the stream
 ##   (`GET /api/v1/sessions/{id}/events`) both need the client's credentials;
-## - the stream opened without a cursor replays the whole history, frame by
-##   frame the history's events oldest first (the same type and timestamp),
-##   and the history counts exactly those (`total_count`);
+## - the stream opened without a cursor replays the whole history: the same
+##   events (type and timestamp), each once, and the history counts exactly
+##   those (`total_count`). The order may differ. The history is in time
+##   order; the replay is in the order the server stored the events, and it
+##   stores a session's account handoff before the user input that calls for
+##   it but stamps it after (measured with `ah` 0.6.28, 2026-12-27, 5 ms);
+## - the history is in time order;
 ## - of the history's events only a connection's first may lack an id, and
 ##   the ids after it are consecutive;
 ## - a frame after the last event of an ended session has no id and is not in
@@ -30,7 +34,7 @@
 ## `AH_SERVER_BIN` names the server to test; unset, the test fails and says
 ## so. Native only.
 
-import std/[json, os, osproc, strutils, times]
+import std/[algorithm, json, os, osproc, sequtils, strutils, times]
 import unittest
 import nim_agent_harbor
 import nim_agent_harbor/testing/real_server
@@ -124,14 +128,17 @@ suite "real ah-rest-server session event history and stream":
       check events.len == total          # the probe's history fits a page
       check not history["has_more"].getBool()
 
-      # The whole replay, frame by frame the history oldest first. Only the
+      # The whole replay holds the history's events, each once. Only the
       # first frame may lack an id; the ids after it are consecutive.
       let replay = client.readFrames(sessionId, total)
       check replay.len == total
       var oldestFirst: seq[JsonNode] = @[]
       for i in countdown(events.len - 1, 0): oldestFirst.add events[i]
-      for p in 0 ..< min(total, replay.len):
-        check key(parseJson(replay[p].data)) == key(oldestFirst[p])
+      check replay.mapIt(key(parseJson(it.data))).sorted ==
+        oldestFirst.mapIt(key(it)).sorted
+      for p in 1 ..< oldestFirst.len:
+        check oldestFirst[p - 1]{"timestamp"}.getBiggestInt() <=
+          oldestFirst[p]{"timestamp"}.getBiggestInt()
       var last = -1
       for p in 0 ..< replay.len:
         if replay[p].id.len == 0:
@@ -167,7 +174,7 @@ suite "real ah-rest-server session event history and stream":
       check firstWithId >= 0
       if firstWithId >= 0:
         check resumed[firstWithId].id == replay[^1].id
-        check key(parseJson(resumed[firstWithId].data)) == key(oldestFirst[^1])
+        check resumed[firstWithId].data == replay[^1].data
 
       # What follows the last event, for three seconds or until the server closes
       # the stream of the ended session, whichever comes first: nothing, or

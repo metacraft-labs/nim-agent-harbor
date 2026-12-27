@@ -72,12 +72,14 @@ proc probeTask*(repoDir, prompt: string): CreateTaskRequest =
   ## A task the server accepts without running a model: an ACP agent whose
   ## launch command is `true`. The session it creates fails at workspace
   ## preparation or agent start, which is enough to produce its lifecycle.
+  ## It has no `sandbox` key, as `mockAgentTask` has none and for the same
+  ## reason: the key is optional, and with it the server's launcher needs a
+  ## running user service manager, which a private server may not have.
   CreateTaskRequest(
     prompt: prompt,
     repo: RepoConfig(mode: "git", url: "file://" & repoDir, branch: "main"),
     runtime: defaultRuntime(),
     workspacePath: repoDir,
-    sandbox: defaultSandbox(),
     delivery: DeliveryConfig(mode: "branch"),
     agents: @[AgentConfig(
       agent: AgentSoftware(software: "acp", version: "latest"),

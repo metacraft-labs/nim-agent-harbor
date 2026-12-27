@@ -10,8 +10,9 @@
 ##
 ## Pure, no server: the paths are derived from the server's own environment.
 
-import std/unittest
+import std/[json, unittest]
 import nim_agent_harbor/discovery
+import nim_agent_harbor/types
 import nim_agent_harbor/testing/server_launch
 
 suite "serverReadyFileFor":
@@ -24,3 +25,13 @@ suite "serverReadyFileFor":
       root & "/Library/Application Support/agent-harbor/server.pid"
   test "this host: the path for the OS the test runs on":
     check serverReadyFile(root) == serverReadyFileFor(thisHostOs(), root)
+
+suite "the tasks a private server can run":
+  test "neither asks for a sandbox, which needs a user service manager":
+    let probe = probeTask("/repo", "p").taskToJson
+    check probe["workspace_path"].getStr == "/repo"
+    check not probe.hasKey("sandbox")
+    check not mockAgentTask("/work", "p", "mock", "s.yaml").taskToJson.hasKey("sandbox")
+    var asked = probeTask("/repo", "p")
+    asked.sandbox = defaultSandbox()
+    check asked.taskToJson["sandbox"]["mode"].getStr == "dynamic"

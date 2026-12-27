@@ -100,9 +100,8 @@ suite "real ah-rest-server session actions":
       # 0.6.17-dev: `200 {accepted: false, stopReason: "delivery_uncertain"}`,
       # "Unsupported agent type" for the probe's ACP agent). It must arrive
       # as a refusal carrying the server's reason, never as accepted. An
-      # accepted prompt needs a live session, which a private test server
-      # cannot run yet (no agent starts in its sandbox; reported to Agent
-      # Harbor's owners 2026-12-01).
+      # accepted prompt needs a live session, which the probe's agent, a
+      # `true` that ends at once, never gives.
       let notDelivered = refusalOf(proc() =
         discard client.promptSession(sessionId, "actions follow-up"))
       check notDelivered != nil
