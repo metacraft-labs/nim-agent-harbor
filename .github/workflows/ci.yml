@@ -21,6 +21,7 @@ jobs:
   # workflow runs on every runner this workflow used.
 
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     defaults:
       run:
         working-directory: nim-agent-harbor
@@ -57,6 +58,7 @@ jobs:
           name: lint-log-${{ join(matrix.runner, '-') }}
           path: nim-agent-harbor/lint.log
   nix-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
