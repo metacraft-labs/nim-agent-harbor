@@ -69,6 +69,10 @@ readers and encoders.
 
 ## Key Tests
 
+[`test_real_server_changes.nim`](../tests/test_real_server_changes.nim) reads
+the four routes from the real server `AH_SERVER_BIN` names, for a session
+whose agent changed one file and added another.
+
 [`test_session_requests.nim`](../tests/test_session_requests.nim) runs on the
 native and the JavaScript backend against a recording transport. The answers
 are shaped like the server's, with invented values. It checks that each

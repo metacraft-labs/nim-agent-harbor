@@ -132,6 +132,7 @@ const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_native_stream_until"),
   AgentHarborTestSpec(stem: "test_real_server_ready", realServer: true),
   AgentHarborTestSpec(stem: "test_real_server_stop", realServer: true),
+  AgentHarborTestSpec(stem: "test_real_server_changes", realServer: true),
   AgentHarborTestSpec(stem: "test_mock_agent_binary"),
   AgentHarborTestSpec(stem: "test_server_binary"),
   AgentHarborTestSpec(stem: "test_server_ends_with_test"),
