@@ -82,26 +82,6 @@ proc freePort*(): Port =
   socket.bindAddr(Port(0), "127.0.0.1")
   socket.getLocalAddr()[1]
 
-const WatchScript = """
-exec >/dev/null 2>&1
-read -r word
-[ "$word" = dismissed ] && exit 0
-kill -TERM "-$1"
-n=0
-while kill -0 "-$1" && [ $n -lt 20 ]; do
-  [ $n -eq 10 ] && kill -KILL "-$1"
-  n=$((n + 1))
-  sleep 1
-done
-kill -0 "-$1" || rm -rf "$2"
-"""
-  ## `sh` of the watcher: $1 the server's process group, $2 its directory,
-  ## removed only once the group is gone. Its input ends when the test is
-  ## gone, whatever ended it: the kernel closes the test's end of the pipe.
-  ## (Asking for the test's pid would not do: an ended test keeps its pid until
-  ## it is reaped, and who reaps it may first read its output to an end that
-  ## the server holds open.) No `kill --`: dash's `kill` refuses it.
-
 proc setsidBinary(): string =
   ## util-linux `setsid`, which gives what it runs a group of its own.
   result = findExe("setsid")

@@ -48,6 +48,7 @@ build-js:
     nim js {{paths}} tests/test_manager_conversations.nim
     nim js {{paths}} tests/test_discovery_node.nim
     nim js {{paths}} tests/test_server_binary_node.nim
+    nim js {{paths}} tests/test_server_ends_with_test_node.nim
     nim js {{paths}} tests/test_real_server_node.nim
 
 test:
@@ -90,6 +91,7 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_manager_conversations.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_discovery_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_binary_node.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_ends_with_test_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_real_server_node.nim
 
 lint: check-dependencies lint-nim lint-nix

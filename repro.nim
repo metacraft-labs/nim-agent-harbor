@@ -151,6 +151,7 @@ const jsBuildSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_manager_conversations"),
   AgentHarborTestSpec(stem: "test_discovery_node"),
   AgentHarborTestSpec(stem: "test_server_binary_node"),
+  AgentHarborTestSpec(stem: "test_server_ends_with_test_node"),
   AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
 ]
 const jsTestSpecs: seq[AgentHarborTestSpec] = @[
@@ -162,6 +163,7 @@ const jsTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_manager_conversations"),
   AgentHarborTestSpec(stem: "test_discovery_node"),
   AgentHarborTestSpec(stem: "test_server_binary_node"),
+  AgentHarborTestSpec(stem: "test_server_ends_with_test_node"),
   AgentHarborTestSpec(stem: "test_real_server_node", realServer: true),
 ]
 
