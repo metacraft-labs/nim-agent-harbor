@@ -22,7 +22,7 @@ suite "nim-agent-harbor":
       discard sessionResponseFromJson(%*{"task_id": "not-a-session"})
 
   test "agent_harbor_client_task_request_roundtrip":
-    let client = newHarborClient("http://localhost:18080",
+    let client = newHarborClient("http://127.0.0.1:18080",
       fakeHarborTransport(apiKey = "test"), apiKeyAuth("test"))
     let response = client.createTask(CreateTaskRequest(
       tenantId: "acme",
@@ -73,10 +73,10 @@ suite "nim-agent-harbor":
     check apiKeyAuth("k").authHeaders() == @[header("Authorization", "ApiKey k")]
     let transport = fakeHarborTransport(apiKey = "k")
     let legacy = transport.request(newRequest(hmGet,
-      "http://localhost:18080/api/v1/sessions/session-1/report", "",
+      "http://127.0.0.1:18080/api/v1/sessions/session-1/report", "",
       @[header("X-API-Key", "k")]))
     check legacy.status == 401
-    let wrongKey = newHarborClient("http://localhost:18080", transport,
+    let wrongKey = newHarborClient("http://127.0.0.1:18080", transport,
       apiKeyAuth("other"))
     expect HarborError:
       discard wrongKey.sendPrompt("session-1", @[harborTextBlock("continue")])
@@ -157,7 +157,7 @@ suite "nim-agent-harbor":
     check node["agents"][0]["acpStdioLaunchCommand"]["binary"].getStr() == "mock-agent"
 
   test "reads and subscribes to session events endpoint":
-    let client = newHarborClient("http://localhost:18080", fakeHarborTransport())
+    let client = newHarborClient("http://127.0.0.1:18080", fakeHarborTransport())
     let events = client.readSessionEvents("session-1", EventsQuery(types: @["workspace", "thought"], sort: "asc"))
     check events.len == 5
     check events[0].kind == hekWorkspace
@@ -175,7 +175,7 @@ suite "nim-agent-harbor":
     check seen == @[hekWorkspace, hekWorkspace, hekThought, hekToolUse, hekDelivery]
 
   test "reads paginated event history":
-    let client = newHarborClient("http://localhost:18080", fakeHarborTransport())
+    let client = newHarborClient("http://127.0.0.1:18080", fakeHarborTransport())
     let history = client.readEventHistory("session-1", EventHistoryQuery(limit: 2))
     check history.events.len == 2
     check history.events[0].kind == hekFileEdit
@@ -197,7 +197,7 @@ suite "nim-agent-harbor":
     check arrayHistory.events[0].kind == hekWorkspace
 
   test "reads the latest task report for a session":
-    let client = newHarborClient("http://localhost:18080",
+    let client = newHarborClient("http://127.0.0.1:18080",
       fakeHarborTransport())
     let report = client.fetchTaskReport("session-1")
 
@@ -208,16 +208,16 @@ suite "nim-agent-harbor":
     check report.status == "queued"
     check report.raw{"task", "prompt"}.getStr() == "authentication probe"
     check fakeHarborTransport().request(newRequest(hmGet,
-      "http://localhost:18080/api/v1/sessions/session-1/report")).status == 404
+      "http://127.0.0.1:18080/api/v1/sessions/session-1/report")).status == 404
 
   test "failed session refreshes expose HTTP status and response body":
     for status in [401, 404, 503]:
       let failureStatus = status
       let transport: HttpTransport = proc(req: HttpRequest): HttpResponse =
         check req.httpMethod == hmGet
-        check req.url == "http://localhost:18080/api/v1/sessions/session-1"
+        check req.url == "http://127.0.0.1:18080/api/v1/sessions/session-1"
         HttpResponse(status: failureStatus, body: "refresh refused")
-      let client = newHarborClient("http://localhost:18080", transport)
+      let client = newHarborClient("http://127.0.0.1:18080", transport)
       try:
         discard client.fetchTaskReport("session-1")
         check false
@@ -228,7 +228,7 @@ suite "nim-agent-harbor":
   test "session refresh transport failures propagate":
     let transport: HttpTransport = proc(req: HttpRequest): HttpResponse =
       raise newException(IOError, "connection lost")
-    let client = newHarborClient("http://localhost:18080", transport)
+    let client = newHarborClient("http://127.0.0.1:18080", transport)
     expect IOError:
       discard client.fetchTaskReport("session-1")
 

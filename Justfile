@@ -28,7 +28,10 @@ build-native:
     nim c {{paths}} tests/test_server_launch.nim
     nim c {{paths}} tests/test_session_requests.nim
     nim c {{paths}} tests/test_manager_conversations.nim
+    nim c {{paths}} tests/test_credential_destination.nim
+    nim c {{paths}} tests/test_credential_not_sent_remote.nim
     nim c --threads:on {{paths}} tests/test_native_deadlines.nim
+    nim c --threads:on {{paths}} tests/test_credential_redirect.nim
     nim c --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c {{paths}} tests/test_real_server_stop.nim
@@ -46,6 +49,8 @@ build-js:
     nim js {{paths}} tests/test_server_launch.nim
     nim js {{paths}} tests/test_session_requests.nim
     nim js {{paths}} tests/test_manager_conversations.nim
+    nim js {{paths}} tests/test_credential_destination.nim
+    nim js {{paths}} tests/test_credential_not_sent_remote.nim
     nim js {{paths}} tests/test_discovery_node.nim
     nim js {{paths}} tests/test_server_binary_node.nim
     nim js {{paths}} tests/test_server_ends_with_test_node.nim
@@ -69,6 +74,9 @@ test-native:
     nim c -r {{paths}} tests/test_session_requests.nim
     nim c -r {{paths}} tests/test_session_actions.nim
     nim c -r {{paths}} tests/test_manager_conversations.nim
+    nim c -r {{paths}} tests/test_credential_destination.nim
+    nim c -r {{paths}} tests/test_credential_not_sent_remote.nim
+    nim c -r --threads:on {{paths}} tests/test_credential_redirect.nim
     nim c -r {{paths}} tests/test_real_server_actions.nim
     nim c -r --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
@@ -89,6 +97,8 @@ test-js:
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_requests.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_session_actions.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_manager_conversations.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_credential_destination.nim
+    bash tools/nim-js-test-gate.sh {{paths}} tests/test_credential_not_sent_remote.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_discovery_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_binary_node.nim
     bash tools/nim-js-test-gate.sh {{paths}} tests/test_server_ends_with_test_node.nim
@@ -113,7 +123,10 @@ lint-nim:
     nim check {{paths}} tests/test_server_launch.nim
     nim check {{paths}} tests/test_session_requests.nim
     nim check {{paths}} tests/test_manager_conversations.nim
+    nim check {{paths}} tests/test_credential_destination.nim
+    nim check {{paths}} tests/test_credential_not_sent_remote.nim
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
+    nim check --threads:on {{paths}} tests/test_credential_redirect.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
     nim check --threads:on {{paths}} tests/test_real_server_ready.nim
     nim check {{paths}} tests/test_real_server_stop.nim

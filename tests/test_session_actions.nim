@@ -110,7 +110,11 @@ suite "session action requests":
       %*{"decision": {"action": "allow-persist", "scope": "session"}}
 
   test "a sudo credential travels only in the sudo decision":
-    let c = client()
+    # Over https: a credential is never built for plain http to a remote
+    # host (`test_credential_destination.nim`).
+    let c = newHarborClient("https://harbor.test", proc(request: HttpRequest): HttpResponse =
+      raise newException(HarborError, "no transport in this test"),
+      HarborAuth(kind: akApiKey, token: "k"))
     check c.decideApprovalRequest("s1", "7", akSudo, avAllow,
       credential = "pw").bodyOf ==
       %*{"decision": {"action": "allow"}, "credential": "pw"}
@@ -311,7 +315,9 @@ suite "reading a refusal":
 suite "sending session actions":
   test "each write sends the request its builder builds":
     var sent: seq[HttpRequest] = @[]
-    let c = newHarborClient(base, proc(request: HttpRequest): HttpResponse =
+    # Over https: the sudo decision below carries a credential, which is never
+    # sent over plain http to a remote host (`test_credential_destination`).
+    let c = newHarborClient("https://harbor.test", proc(request: HttpRequest): HttpResponse =
       sent.add request
       response(200, """{"accepted":true}"""), HarborAuth(kind: akApiKey, token: "k"))
     c.promptSession("s1", "next", operationId = "op-1")

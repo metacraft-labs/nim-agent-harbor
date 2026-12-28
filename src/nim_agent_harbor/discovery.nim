@@ -147,6 +147,11 @@ proc parseDaemonPidFile*(text: string; pidFile = ""): LocalServer =
       port.getBiggestInt > 65535:
     return notFound("the daemon's PID file names no valid REST port", pidFile)
   var h = host.getStr
+  # The daemon's own loopback, spelled as the address: a credential goes only
+  # to a loopback ADDRESS literal, never to a name (`credential_destination`).
+  # A daemon that listens on every address is reached at loopback as well.
+  if h.toLowerAscii == "localhost" or h == "0.0.0.0": h = "127.0.0.1"
+  elif h in ["::", "[::]"]: h = "::1"
   if ':' in h and not h.startsWith('['): h = "[" & h & "]"   # an IPv6 address
   LocalServer(found: true, pidFile: pidFile,
     baseUrl: "http://" & h & ":" & $port.getBiggestInt)

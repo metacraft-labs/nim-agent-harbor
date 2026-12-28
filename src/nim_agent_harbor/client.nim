@@ -3,6 +3,7 @@ import std/strutils
 import std/uri
 import nim_everywhere
 import nim_agent_harbor/types
+import nim_agent_harbor/credential_destination
 
 type
   HarborStreamCallback* = proc(event: HarborEvent; cursor: string): bool {.closure.}
@@ -31,10 +32,24 @@ proc authHeaders*(auth: HarborAuth): seq[HttpHeader] =
   of akApiKey: @[header("Authorization", "ApiKey " & auth.token)]
   of akBearer: @[header("Authorization", "Bearer " & auth.token)]
 
+proc guardedTransport*(transport: HttpTransport): HttpTransport =
+  ## `transport`, refusing a request whose body carries the operator's
+  ## credential unless it goes over https, to a loopback address or over a
+  ## unix socket (`credential_destination`). `newHarborClient` builds every
+  ## client over it; a transport assigned to a client later is its own.
+  if transport.isNil: return nil
+  let inner = transport
+  result = proc(req: HttpRequest): HttpResponse =
+    checkCredentialDestination(req.url, req.body)
+    result = inner(req)
+    # Not followed, wherever it points: a transport that hands a 3xx back
+    # for a credential-bearing request has its answer refused here.
+    if carriesCredential(req.body): refuseCredentialRedirect(result.status)
+
 proc newHarborClient*(baseUrl: string; transport: HttpTransport;
     auth = HarborAuth(kind: akNone)): HarborClient =
   HarborClient(baseUrl: baseUrl.strip(leading = false, trailing = true, chars = {'/'}),
-    transport: transport, auth: auth)
+    transport: guardedTransport(transport), auth: auth)
 
 proc queryJoin(parts: seq[string]): string =
   if parts.len == 0: ""

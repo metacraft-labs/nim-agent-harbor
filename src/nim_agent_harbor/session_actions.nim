@@ -36,7 +36,7 @@
 
 import std/[json, strutils]
 import nim_everywhere
-import nim_agent_harbor/[client, types]
+import nim_agent_harbor/[client, types, credential_destination]
 
 type
   HarborActionRefused* = object of HarborError
@@ -275,8 +275,11 @@ proc decideApprovalRequest*(client: HarborClient; sessionId, requestId: string;
     if kind != akSudo:
       raise newException(HarborError, "only a sudo decision carries a credential")
     body["credential"] = %credential
-  client.jsonPost(client.sessionPath(sessionId,
+  result = client.jsonPost(client.sessionPath(sessionId,
     "/" & $kind & "/" & requestId & "/decision"), body)
+  # Refused where it is built, too: a request for an unsafe destination is
+  # never made (`credential_destination`).
+  checkCredentialDestination(result.url, result.body)
 
 proc decideApproval*(client: HarborClient; sessionId, requestId: string;
                      kind: ApprovalKind; verdict: ApprovalVerdict;

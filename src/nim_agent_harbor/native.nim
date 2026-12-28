@@ -1,5 +1,6 @@
 ## Native HTTP and incremental SSE transports. Each operation owns its HTTP
 ## client so prompt delivery and cancellation can run on separate threads.
+import nim_agent_harbor/credential_destination
 import std/[httpclient, httpcore, asyncdispatch, asyncnet, asyncstreams, json, strutils]
 import std/[os, times]
 when defined(windows):
@@ -15,8 +16,22 @@ proc requestHeaders(req: nim_everywhere.HttpRequest): HttpHeaders =
 
 proc nativeHarborTransport*(timeoutMs = 30_000): HttpTransport =
   result = proc(req: nim_everywhere.HttpRequest): nim_everywhere.HttpResponse =
+    # The transport itself refuses a credential to an unsafe destination too,
+    # for a caller that sends a request without a client.
+    checkCredentialDestination(req.url, req.body)
+    let credential = carriesCredential(req.body)
+    if credential and not isHttpUrl(req.url):
+      # std/httpclient speaks HTTP over TCP whatever the scheme says, so a
+      # credential for any other kind of URL, a unix socket included, is not
+      # this transport's to send.
+      raise newException(HarborError, "refused to send the operator's " &
+        "credential: this transport sends it to http and https URLs only")
+    # A credential is never sent on by a redirect: std/httpclient follows up
+    # to five by default, to wherever `Location` says, so a request that
+    # carries one follows none, and a 3xx answer is a refusal (below and in
+    # `client.guardedTransport`).
     proc control(): Future[nim_everywhere.HttpResponse] {.async.} =
-      let http = newAsyncHttpClient()
+      let http = newAsyncHttpClient(maxRedirects = (if credential: 0 else: 5))
       defer: http.close()
       proc exchange(): Future[nim_everywhere.HttpResponse] {.async.} =
         let resp = await http.request(req.url,
@@ -39,7 +54,8 @@ proc nativeHarborTransport*(timeoutMs = 30_000): HttpTransport =
         http.close()
         raise newException(HarborError, "Harbor control request deadline exceeded")
       return await pending
-    waitFor control()
+    result = waitFor control()
+    if credential: refuseCredentialRedirect(result.status)
 
 when defined(windows):
   const errorOperationAborted = 995 # ERROR_OPERATION_ABORTED

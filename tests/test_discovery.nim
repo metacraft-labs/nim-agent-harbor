@@ -35,6 +35,22 @@ suite "the daemon's PID file":
     check server.found
     check server.baseUrl == "http://[::1]:3001"
 
+  test "a daemon that names localhost is followed at 127.0.0.1":
+    # A credential goes only to a loopback ADDRESS literal
+    # (`credential_destination`), so the name is spelled as the address here.
+    let server = parseDaemonPidFile("""{"rest": {"host": "localhost", "port": 3001}}""")
+    check server.found
+    check server.baseUrl == "http://127.0.0.1:3001"
+
+  test "a daemon that listens on every address is followed at loopback":
+    for (host, base) in {"0.0.0.0": "http://127.0.0.1:3001",
+                         "::": "http://[::1]:3001",
+                         "[::]": "http://[::1]:3001"}:
+      let server = parseDaemonPidFile(
+        """{"rest": {"host": """ & '"' & host & '"' & """, "port": 3001}}""")
+      check server.found
+      check server.baseUrl == base
+
   test "a file that names no usable endpoint says why":
     for text in ["not json", "[]", """{"pid": 1}""", """{"rest": {}}""",
                  """{"rest": {"host": "127.0.0.1"}}""",
