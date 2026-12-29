@@ -2,6 +2,8 @@ alias t := test
 alias fmt := format
 
 paths := "--path:src --path:../nim-everywhere/src"
+# nim-everywhere's throwaway certificate authority, for the TLS test.
+tls_kit := "--path:../nim-everywhere/tests"
 
 # `build` and `test` go through the Reprobuild graph (`repro.nim`), which
 # carries every leg the direct recipes below run: `check-dependencies`, each
@@ -32,6 +34,9 @@ build-native:
     nim c {{paths}} tests/test_credential_not_sent_remote.nim
     nim c --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c --threads:on {{paths}} tests/test_credential_redirect.nim
+    nim c --threads:on {{paths}} tests/test_native_redirects.nim
+    nim c --threads:on {{paths}} tests/test_native_client_constructor.nim
+    nim c --threads:on -d:ssl {{paths}} {{tls_kit}} tests/test_native_tls_peer_name.nim
     nim c --threads:on {{paths}} tests/test_native_stream_until.nim
     nim c --threads:on {{paths}} tests/test_real_server_ready.nim
     nim c {{paths}} tests/test_real_server_stop.nim
@@ -77,6 +82,9 @@ test-native:
     nim c -r {{paths}} tests/test_credential_destination.nim
     nim c -r {{paths}} tests/test_credential_not_sent_remote.nim
     nim c -r --threads:on {{paths}} tests/test_credential_redirect.nim
+    nim c -r --threads:on {{paths}} tests/test_native_redirects.nim
+    nim c -r --threads:on {{paths}} tests/test_native_client_constructor.nim
+    nim c -r --threads:on -d:ssl {{paths}} {{tls_kit}} tests/test_native_tls_peer_name.nim
     nim c -r {{paths}} tests/test_real_server_actions.nim
     nim c -r --threads:on {{paths}} tests/test_native_deadlines.nim
     nim c -r --threads:on {{paths}} tests/test_native_stream_until.nim
@@ -127,6 +135,9 @@ lint-nim:
     nim check {{paths}} tests/test_credential_not_sent_remote.nim
     nim check --threads:on {{paths}} tests/test_native_deadlines.nim
     nim check --threads:on {{paths}} tests/test_credential_redirect.nim
+    nim check --threads:on {{paths}} tests/test_native_redirects.nim
+    nim check --threads:on {{paths}} tests/test_native_client_constructor.nim
+    nim check --threads:on -d:ssl {{paths}} {{tls_kit}} tests/test_native_tls_peer_name.nim
     nim check --threads:on {{paths}} tests/test_native_stream_until.nim
     nim check --threads:on {{paths}} tests/test_real_server_ready.nim
     nim check {{paths}} tests/test_real_server_stop.nim

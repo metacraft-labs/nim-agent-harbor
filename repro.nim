@@ -104,6 +104,10 @@ type
       ## The test starts the Agent Harbor server ``AH_SERVER_BIN`` names.
     compiler: bool
       ## The test runs the Nim compiler recorded at its build.
+    sources: bool
+      ## The test reads the files under ``src`` when it runs.
+    paths: seq[string]
+      ## Search paths besides ``src``.
 
 # The native corpus: every file the ``Justfile``'s ``test-native`` recipe
 # runs, with the flags it passes. ``futureLogging`` is the define the stream
@@ -133,6 +137,8 @@ const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_real_server_actions", realServer: true),
   AgentHarborTestSpec(stem: "test_native_deadlines"),
   AgentHarborTestSpec(stem: "test_credential_redirect"),
+  AgentHarborTestSpec(stem: "test_native_redirects"),
+  AgentHarborTestSpec(stem: "test_native_client_constructor", sources: true),
   AgentHarborTestSpec(stem: "test_native_stream_until"),
   AgentHarborTestSpec(stem: "test_real_server_ready", realServer: true),
   AgentHarborTestSpec(stem: "test_real_server_stop", realServer: true),
@@ -141,7 +147,11 @@ const nativeTestSpecs: seq[AgentHarborTestSpec] = @[
   AgentHarborTestSpec(stem: "test_server_binary"),
   AgentHarborTestSpec(stem: "test_server_ends_with_test"),
   AgentHarborTestSpec(stem: "test_nimcache_is_worktree_local", compiler: true),
-]
+] & (when defined(windows): newSeq[AgentHarborTestSpec]() else: @[
+  # The certificate authority is nim-everywhere's test kit. It links OpenSSL,
+  # which the Windows release archives do not provide.
+  AgentHarborTestSpec(stem: "test_native_tls_peer_name", defines: @["ssl"],
+    paths: @["../nim-everywhere/tests"])])
 
 # The JS matrix. ``build-js`` compiles ``jsBuildSpecs`` for the browser target
 # (compile-only); ``test-js`` compiles ``jsTestSpecs`` for Node and runs each
@@ -204,6 +214,9 @@ package nim_agent_harbor:
     "node >=18"
     # ``test_real_server_actions`` makes a git repository for its probe task.
     "git"
+    # The TLS test (``-d:ssl``) links libssl and libcrypto and loads them.
+    when not defined(windows):
+      "openssl"
     # The C back-end `nim c` shells out to: Apple clang on macOS, gcc elsewhere.
     # The action PATH holds only declared tools, so macOS needs clang declared
     # (otherwise: `clang: command not found`).
@@ -265,7 +278,7 @@ package nim_agent_harbor:
       let edge = buildNimUnittest.build(
         source = "tests/" & spec.stem & ".nim",
         binary = "build/test-bin/" & spec.stem,
-        paths = @["src"],
+        paths = @["src"] & spec.paths,
         defines = spec.defines,
         actionId = "nim_agent_harbor.test_build." & spec.stem,
         extraInputs = compileInputs(spec))
@@ -279,10 +292,11 @@ package nim_agent_harbor:
       # the binary basename as the implicit target name; the explicit
       # ``actionId`` is the execute edge's selector (mirrors reprobuild's
       # ``repro.nim`` two-edge shape).
-      # A test that compiles a program at run time (``compiler``) reads
-      # ``src`` then, not only through its binary, so the run edge names it.
+      # A test that compiles a program at run time (``compiler``) or reads
+      # the sources (``sources``) reads ``src`` then, not only through its
+      # binary, so the run edge names it.
       let runInputs =
-        if spec.compiler: @["src", "nim_agent_harbor.nimble", "config.nims"]
+        if spec.compiler or spec.sources: @["src", "nim_agent_harbor.nimble", "config.nims"]
         else: newSeq[string]()
       let executeEdge = edge.testBinary.run(
         actionId = "nim_agent_harbor.test_execute." & spec.stem,
@@ -290,6 +304,9 @@ package nim_agent_harbor:
         cacheable = not spec.realServer,
         extraInputs = runInputs)
       bindRuntimeTools(executeEdge.id, spec)
+      if "ssl" in spec.defines:
+        appendRegisteredActionToolIdentityRefs(edge.action.id, ["openssl"])
+        appendRegisteredActionToolIdentityRefs(executeEdge.id, ["openssl"])
       testExecuteActions.add(executeEdge)
 
     # --- JavaScript back-end ---------------------------------------------

@@ -106,8 +106,14 @@
               nimble
               just
               nodejs
+              # The TLS test links libssl and libcrypto and loads them when it
+              # runs. Path-mode tool resolution gives an edge the `openssl`
+              # executable but not its library directory, so the shell
+              # supplies that below, as nim-everywhere's does.
+              openssl
               nixfmt-rfc-style
             ];
+            LD_LIBRARY_PATH = "${pkgs.openssl.out}/lib";
             shellHook = ''
               ${ownRepoOnly installGitHooks}
             '';

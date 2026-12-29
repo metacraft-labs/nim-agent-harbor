@@ -123,6 +123,15 @@ proc carriesCredential*(body: string): bool =
     # one, so a malformed body cannot slip a password past the check.
     return named
 
+proc carriesSecretHeader*(name, value: string): bool =
+  ## Whether a request header carries a secret: an API key, a token or a
+  ## session cookie. This library sends `Authorization` only; the other names
+  ## are the usual ones, for a caller that sends a request of its own. A
+  ## secret under any other name is not recognised.
+  value.strip.len > 0 and name.strip.toLowerAscii in
+    ["authorization", "proxy-authorization", "cookie", "api-key", "x-api-key",
+     "x-auth-token", "x-access-token"]
+
 proc checkCredentialDestination*(url, body: string) =
   ## Raises `HarborError` when `body` carries a credential and `url` is not a
   ## destination it may go to.

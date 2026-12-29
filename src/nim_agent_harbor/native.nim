@@ -8,35 +8,41 @@ when defined(windows):
 else:
   import std/posix
 import nim_everywhere
-import ./[client, types]
+import ./[client, native_http, types]
 
 proc requestHeaders(req: nim_everywhere.HttpRequest): HttpHeaders =
   result = newHttpHeaders()
   for h in req.headers: result[h.name] = h.value
 
-proc nativeHarborTransport*(timeoutMs = 30_000): HttpTransport =
+proc nativeHarborTransport*(timeoutMs = 30_000; caFile = ""): HttpTransport =
+  ## One request over its own HTTP connection. An `https` server must present
+  ## a certificate for the URL's host. `caFile` names the CA certificates to
+  ## trust in place of the system's store, for a test with its own CA.
+  ##
+  ## A request that carries a secret follows no redirect: one with a
+  ## credential in its body or an API key or token in its headers raises
+  ## `HarborError` when the server answers with one.
   result = proc(req: nim_everywhere.HttpRequest): nim_everywhere.HttpResponse =
     # The transport itself refuses a credential to an unsafe destination too,
     # for a caller that sends a request without a client.
     checkCredentialDestination(req.url, req.body)
     let credential = carriesCredential(req.body)
+    let secret = carriesSecret(req)
     if credential and not isHttpUrl(req.url):
       # std/httpclient speaks HTTP over TCP whatever the scheme says, so a
       # credential for any other kind of URL, a unix socket included, is not
       # this transport's to send.
       raise newException(HarborError, "refused to send the operator's " &
         "credential: this transport sends it to http and https URLs only")
-    # A credential is never sent on by a redirect: std/httpclient follows up
-    # to five by default, to wherever `Location` says, so a request that
-    # carries one follows none, and a 3xx answer is a refusal (below and in
-    # `client.guardedTransport`).
+    # A credential is never sent on by a redirect (`native_http.send`), and a
+    # 3xx answer to one is a refusal (below and in `client.guardedTransport`).
     proc control(): Future[nim_everywhere.HttpResponse] {.async.} =
-      let http = newAsyncHttpClient(maxRedirects = (if credential: 0 else: 5))
-      defer: http.close()
+      let connection = openHarborConnection(req.url, caFile)
+      defer: connection.close()
       proc exchange(): Future[nim_everywhere.HttpResponse] {.async.} =
-        let resp = await http.request(req.url,
-          httpMethod = parseEnum[httpcore.HttpMethod]($req.httpMethod),
-          body = req.body, headers = requestHeaders(req))
+        let resp = await connection.send(req.url,
+          parseEnum[httpcore.HttpMethod]($req.httpMethod), req.body,
+          requestHeaders(req), followRedirects = not secret)
         result.status = int(resp.code)
         result.body = await resp.body
         for name, value in resp.headers: result.headers.add header(name, value)
@@ -49,13 +55,17 @@ proc nativeHarborTransport*(timeoutMs = 30_000): HttpTransport =
         # which has not yet reached HttpClient.connected. Never await the
         # discarded read future: Nim does not resolve it after unregistering.
         # It has no remaining socket/event source and is local to this call.
-        let socket = http.getSocket()
+        let socket = connection.http.getSocket()
         if socket != nil: socket.close()
-        http.close()
+        connection.close()
         raise newException(HarborError, "Harbor control request deadline exceeded")
       return await pending
     result = waitFor control()
     if credential: refuseCredentialRedirect(result.status)
+    elif secret and isRedirect(result.status):
+      raise newException(HarborError, "Harbor answered with a redirect (" &
+        $result.status & "), which is never followed for a request that " &
+        "carries an API key or token")
 
 when defined(windows):
   const errorOperationAborted = 995 # ERROR_OPERATION_ABORTED
@@ -73,7 +83,8 @@ else:
   proc isLocalCancel(error: ref OSError): bool = false
 
 proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
-                              untilEpochMs = 0'i64): HarborFrameStreamTransport =
+                              untilEpochMs = 0'i64;
+                              caFile = ""): HarborFrameStreamTransport =
   ## An event stream over its own HTTP connection, read incrementally: each
   ## frame goes to `onFrame` as soon as its blank line arrives. `timeoutMs`
   ## bounds the wait for the headers and for every later read, so a stream
@@ -86,13 +97,17 @@ proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
   ## complete no frame, so no `onFrame` could stop it), and however silent
   ## it stays. A caller keeps a stream open for a while only with it, such as
   ## a client settling an ended session's last events.
+  ##
+  ## The server's certificate, `caFile` and redirects are as for
+  ## `nativeHarborTransport`: a redirect answered to a request that carries an
+  ## API key or token is a refusal.
   result = proc(req: nim_everywhere.HttpRequest; onFrame: HarborFrameCallback) =
     proc consume() {.async.} =
-      let http = newAsyncHttpClient()
-      defer: http.close()
+      let connection = openHarborConnection(req.url, caFile)
+      defer: connection.close()
       var pendingRead: Future[(bool, string)]
       proc shutdownReceive() =
-        let socket = http.getSocket()
+        let socket = connection.http.getSocket()
         if socket != nil and not socket.isClosed():
           when defined(windows):
             # shutdown(SD_RECEIVE) does not complete an overlapped WSARecv that
@@ -169,7 +184,8 @@ proc nativeHarborFrameStream*(timeoutMs = 1_800_000;
         if not (await asyncdispatch.withTimeout(settled, 1000)):
           raise newException(HarborError, "Harbor event stream reader did not stop")
         await settled
-      let request = http.request(req.url, headers = requestHeaders(req))
+      let request = connection.send(req.url, HttpGet, "",
+        requestHeaders(req), followRedirects = not carriesSecret(req))
       if not (await asyncdispatch.withTimeout(request, timeoutMs)):
         shutdownReceive()
         try:
