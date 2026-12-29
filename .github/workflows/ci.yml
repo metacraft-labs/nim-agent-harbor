@@ -59,7 +59,7 @@ jobs:
           repository: metacraft-labs/nim-everywhere
           path: nim-everywhere
           # The revision repro.lock records for this sibling.
-          ref: d9c1ad251b84b4f4d0fde184de0dda3f6c81d55d
+          ref: 0763529831e70cd57c83f4a7243e675866c144f1
       - name: Setup Nix
         uses: metacraft-labs/devops-modules/.github/setup-nix@dev
         with:
