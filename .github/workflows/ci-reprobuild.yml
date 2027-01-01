@@ -61,6 +61,9 @@ jobs:
             arch: arm64
             runner: [self-hosted, windows, arm64]
     runs-on: ${{ matrix.runner || fromJSON(needs.choose-linux-arm64.outputs.runs_on) }}
+    # Read-only: setup-dev-env refuses a token that can write.
+    permissions:
+      contents: read
     env:
       # Reprobuild and its monitor currently target x64 on Windows, including
       # the emulated lane on ARM64 hosts (ensure-gcc/WinLibs publish no ARM64
@@ -68,23 +71,6 @@ jobs:
       WINDOWS_DIY_ARCH_OVERRIDE: ${{ contains(matrix.runner, 'windows') && contains(matrix.runner, 'arm64') && 'x64' || '' }}
     steps:
       - uses: actions/checkout@v4
-
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: Setup dev env (reprobuild flavor)
         # setup-dev-env clones the siblings listed in .github/sibling-repos
@@ -98,9 +84,11 @@ jobs:
           # `pins/reprobuild.json` in metacraft-labs/metacraft-github-actions,
           # built against the bootstrap libraries that pinned revision locks.
           # tests/test_ci_engine_reads_committed_lock.py refuses an override.
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          # The one sibling, nim-everywhere, and everything else this job fetches
+          # are public. The job token, read-only, is enough and lasts as long as
+          # the job.
+          gh-token: ${{ github.token }}
+          repositories: nim-agent-harbor
 
       - name: Assert the pinned engine
         # setup-dev-env reports the engine it installed. It is the pin, not an
@@ -121,17 +109,6 @@ jobs:
             test "$(git -C .reprobuild-src rev-parse HEAD)" = "${REPRO_COMMIT}"
             test -z "$(git -C .reprobuild-src status --porcelain)"
           fi
-
-      # The from-source engine bootstrap alone takes ~50 minutes on a loaded
-      # runner, which outlives the one-hour installation token minted above
-      # (the first dev-exec then fails with HTTP 401 fetching devops-modules).
-      - name: Refresh authentication before verifying the CI engine
-        if: matrix.os == 'linux'
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: Verify CI engine reads the committed lock
         # The reader is compiled from the engine's own source revision. A
@@ -160,25 +137,11 @@ jobs:
           : "${python_exe:?no python3: neither REPROBUILD_BOOTSTRAP_PYTHON nor python3 on PATH}"
           dev-exec "$python_exe" tests/test_ci_engine_reads_committed_lock.py --reprobuild "$source_root" --revision "${REPRO_COMMIT}"
 
-      - name: Refresh authentication before repro build
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: repro build
         # A bare `repro build`: the dependency check, the native test
         # binaries and the JS modules declared in `repro.nim`. `just build`
         # is this same command, so no separate `just build` step runs here.
         run: dev-exec repro build
-
-      - name: Refresh authentication before repro test
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: repro test
         # Materialises the `test` collection (dependency check, native and
